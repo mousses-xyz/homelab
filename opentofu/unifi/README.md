@@ -40,7 +40,7 @@ The unit currently manages:
 - 4 WiFi broadcasts
 - 6 user-defined firewall policies and 2 orderings
 - 45 DNS policies (A/AAAA records for static-IPv4 and manually-defined names)
-- 7 traffic matching lists
+- 3 traffic matching lists
 - 18 DHCP reservations (MAC → fixed IP)
 
 The default `LAN` network and all six built-in firewall zones are referenced
@@ -76,7 +76,7 @@ Local AAAA records for the remaining manually-defined names use the VLAN ULA
 prefix with the IPv4 address encoded in the interface identifier, for example
 `router.mousses.xyz` resolves to `10.9.20.1` and
 `fd00:beef:cafe:1:10:9:20:1`. `omv.mousses.xyz` keeps an explicit A/AAAA pair;
-its AAAA uses the host's EUI-64 SLAAC ULA instead of the encoded convention.
+its AAAA uses the same encoded convention (`fd00:beef:cafe:1:10:9:20:14`).
 
 State is stored in S3 at
 `s3://peter-mousses-homelab-tf-state/unifi/terraform.tfstate`.
@@ -100,6 +100,7 @@ State is stored in S3 at
   Records to explicit DNS policies. Clear each client-level record in the UI
   before applying. The `teslacam.mousses.xyx` and `mimecraft.mousses.xyz`
   records are typos; delete them instead of recreating them.
-- These host records are A-only. LAN uses SLAAC, and the hosts either have no
-  ULA or use a privacy/EUI-64 address that is not stable. Only
-  `omv.mousses.xyz` has an explicit AAAA record.
+- The migrated client-level host records are A-only. LAN uses SLAAC, and these
+  hosts either have no ULA or use a privacy/EUI-64 address that is not stable.
+  The manually-defined names above have explicit AAAA records using the encoded
+  convention, including `omv.mousses.xyz`.

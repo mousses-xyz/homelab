@@ -195,8 +195,8 @@ resource "unifi_dns_policy" "dns_wildcard_omv_mousses_xyz" {
 
 # OMV root A/AAAA records.
 #
-# The A record points at Traefik. The AAAA uses OMV's stable SLAAC ULA (EUI-64)
-# rather than the IPv4-encoded convention used for the other manual names.
+# The A record points at Traefik. The AAAA uses the same IPv4-encoded ULA
+# convention as the other manual names.
 #
 # The client-level "Local DNS Record" for OMV must be cleared before applying
 # the A record, otherwise the controller rejects it with
@@ -226,7 +226,7 @@ resource "unifi_dns_policy" "dns_omv_mousses_xyz_ipv6" {
   enabled            = true
   ip_address         = null
   ipv4_address       = null
-  ipv6_address       = "fd00:beef:cafe:1:365a:60ff:fe01:7071"
+  ipv6_address       = "fd00:beef:cafe:1:10:9:20:14"
   mail_server_domain = null
   port               = null
   priority           = null

@@ -103,6 +103,8 @@ resource "proxmox_virtual_environment_vm" "thesis" {
   }
 }
 
+# Retired PDS VM. The PDS now runs in k3s behind the Cloudflare Tunnel, so this
+# VM stays powered off and must not start with the host.
 resource "proxmox_virtual_environment_vm" "pds" {
   node_name = var.proxmox_primary_node_name
   vm_id     = 104
@@ -110,7 +112,7 @@ resource "proxmox_virtual_environment_vm" "pds" {
 
   started             = false
   reboot_after_update = false
-  on_boot             = true
+  on_boot             = false
 
   boot_order    = ["scsi0", "net0"]
   scsi_hardware = "virtio-scsi-single"
