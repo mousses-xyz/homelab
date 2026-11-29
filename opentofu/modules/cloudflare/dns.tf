@@ -1,36 +1,26 @@
-resource "cloudflare_dns_record" "bluesky_vps_root_ipv4" {
+# PDS apex is served through the Cloudflare Tunnel. TLS terminates at the
+# Cloudflare edge; cloudflared re-originates to Traefik with SNI
+# bluesky.mousses.xyz.
+resource "cloudflare_dns_record" "tunnel_bluesky" {
 	zone_id = var.cloudflare_zone_id
 	name = "bluesky.${var.domain_name}"
-	type = "A"
-	comment = "Bluesky VM root DNS record IPv4."
-	content = var.lab_ipv4_address
-	proxied = false
+	type = "CNAME"
+	comment = "Bluesky PDS via Cloudflare Tunnel"
+	content = "${var.cloudflare_tunnel_id}.cfargotunnel.com"
+	proxied = true
 	ttl = 1
 }
-resource "cloudflare_dns_record" "bluesky_vps_wildcard_ipv4" {
+
+# AT Protocol resolves handles with the preferred _atproto DNS TXT method.
+# The public *.bluesky record is intentionally absent: Cloudflare's free
+# Universal SSL does not cover second-level wildcards, and Total TLS excludes
+# tunnel hostnames. Local split-horizon *.bluesky A records remain in UniFi.
+resource "cloudflare_dns_record" "bluesky_handle_txt" {
 	zone_id = var.cloudflare_zone_id
-	name = "*.bluesky.${var.domain_name}"
-	type = "A"
-	comment = "Bluesky VM wildcard DNS record IPv4."
-	content = var.lab_ipv4_address
-	proxied = false
-	ttl = 1
-}
-resource "cloudflare_dns_record" "bluesky_vps_root_ipv6" {
-	zone_id = var.cloudflare_zone_id
-	name = "bluesky.${var.domain_name}"
-	type = "AAAA"
-	comment = "Bluesky VM root DNS record IPv6."
-	content = var.lab_ipv6_prefix
-	proxied = false
-	ttl = 1
-}
-resource "cloudflare_dns_record" "bluesky_vps_wildcard_ipv6" {
-	zone_id = var.cloudflare_zone_id
-	name = "*.bluesky.${var.domain_name}"
-	type = "AAAA"
-	comment = "Bluesky VM wildcard DNS record IPv6."
-	content = var.lab_ipv6_prefix
+	name = "_atproto.petmouse.bluesky.${var.domain_name}"
+	type = "TXT"
+	comment = "AT Protocol handle petmouse.bluesky.mousses.xyz"
+	content = "did=did:plc:csv4htneuv5pmbep5ivobilv"
 	proxied = false
 	ttl = 1
 }
@@ -53,25 +43,6 @@ resource "cloudflare_dns_record" "minecraft_wildcard_ipv4" {
 	proxied = false
 	ttl = 1
 }
-resource "cloudflare_dns_record" "minecraft_root_ipv6" {
-	zone_id = var.cloudflare_zone_id
-	name = "minecraft.${var.domain_name}"
-	type = "AAAA"
-	comment = "Minecraft server root DNS record IPv6."
-	content = var.lab_ipv6_prefix
-	proxied = false
-	ttl = 1
-}
-resource "cloudflare_dns_record" "minecraft_wildcard_ipv6" {
-	zone_id = var.cloudflare_zone_id
-	name = "*.minecraft.${var.domain_name}"
-	type = "AAAA"
-	comment = "Minecraft server wildcard DNS record IPv6."
-	content = var.lab_ipv6_prefix
-	proxied = false
-	ttl = 1
-}
-
 # Cloudflare Tunnel CNAME records
 resource "cloudflare_dns_record" "tunnel_nas" {
 	zone_id = var.cloudflare_zone_id

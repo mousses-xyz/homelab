@@ -38,10 +38,9 @@ The unit currently manages:
 
 - 3 user-defined networks: `IoT`, `Guest`, `AI`
 - 4 WiFi broadcasts
-- 6 user-defined firewall policies and their ordering
-- 13 DNS policies
-- 7 traffic matching lists
-- 2 port forwards (Minecraft Java and Bedrock)
+- 6 user-defined firewall policies and 2 orderings
+- 45 DNS policies (A/AAAA records for static-IPv4 and manually-defined names)
+- 3 traffic matching lists
 - 18 DHCP reservations (MAC → fixed IP)
 
 The default `LAN` network and all six built-in firewall zones are referenced
@@ -50,9 +49,34 @@ provider cannot round-trip its `dhcp_guarding` field, which otherwise causes a
 perpetual diff that cascades into firewall policies referencing it. Built-in
 firewall zones are locked by UniFi and must not be managed as resources.
 
-The `Bluesky` port forward is intentionally unmanaged: it uses
-`pfwd_interface = "all"`, which this provider version cannot represent (it
-accepts only `wan`, `wan2`, or `both`).
+The `Bluesky` port forward was removed after the PDS moved to the
+Cloudflare Tunnel. No WAN port forwards remain. The Minecraft Java and Bedrock
+forwards were also removed.
+
+## LAN IPv6
+
+The `BadgerOps/unifi` provider does not expose LAN IPv6 settings, so the
+default `LAN` network is configured once in the UniFi UI (or through the
+legacy Network API):
+
+- **Interface Type:** Prefix Delegation
+- **Prefix Delegation Interface:** WAN
+- **Prefix ID:** `1`
+- **Additional IPs:** `fd00:beef:cafe:1::1/64` (keeps the ULA prefix alive)
+- **Client Address Assignment:** SLAAC
+- **Router Advertisement:** enabled, priority high
+
+The delegated prefix is dynamic. The PDS runs in k3s behind Traefik and uses the
+public IPv4 `A` record; its public and local AAAA records were removed during
+that migration. Minecraft's public AAAA records were also removed, but its local
+AAAA records remain for LAN IPv6 clients. The legacy `Bluesky IPv6` firewall
+policy and its External → Internal ordering were removed.
+
+Local AAAA records for the remaining manually-defined names use the VLAN ULA
+prefix with the IPv4 address encoded in the interface identifier, for example
+`router.mousses.xyz` resolves to `10.9.20.1` and
+`fd00:beef:cafe:1:10:9:20:1`. `omv.mousses.xyz` keeps an explicit A/AAAA pair;
+its AAAA uses the same encoded convention (`fd00:beef:cafe:1:10:9:20:14`).
 
 State is stored in S3 at
 `s3://peter-mousses-homelab-tf-state/unifi/terraform.tfstate`.
@@ -68,3 +92,15 @@ State is stored in S3 at
   `unifi_request_timeout_seconds` (for example to `300`).
 - The provider does not read `UNIFI_API_URL` / `UNIFI_API_KEY` from the
   environment; values must come from `auto.tfvars`.
+- `pds.mousses.xyz` is now an explicit static record pointing at Traefik. Clear
+  the old PDS client's built-in Local DNS Record before applying, or the
+  controller rejects the explicit record as an overlap.
+- `nas`, `switch`, `dns`, `kitty`, `dock`, `tower`, `ap`, `pi4gb`, `printer`,
+  `homeassistant` and `omv` are being migrated from client-level Local DNS
+  Records to explicit DNS policies. Clear each client-level record in the UI
+  before applying. The `teslacam.mousses.xyx` and `mimecraft.mousses.xyz`
+  records are typos; delete them instead of recreating them.
+- The migrated client-level host records are A-only. LAN uses SLAAC, and these
+  hosts either have no ULA or use a privacy/EUI-64 address that is not stable.
+  The manually-defined names above have explicit AAAA records using the encoded
+  convention, including `omv.mousses.xyz`.
