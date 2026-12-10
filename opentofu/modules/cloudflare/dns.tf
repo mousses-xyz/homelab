@@ -1,20 +1,36 @@
-# PDS apex is served through the Cloudflare Tunnel. TLS terminates at the
-# Cloudflare edge; cloudflared re-originates to Traefik with SNI
-# bluesky.mousses.xyz.
-resource "cloudflare_dns_record" "tunnel_bluesky" {
+# PDS apex and handles are served directly through the WAN IPv4 address.
+# Cloudflare is authoritative DNS only (proxied = false); TLS terminates at
+# Traefik with a Let's Encrypt certificate for bluesky.mousses.xyz and
+# *.bluesky.mousses.xyz.
+moved {
+	from = cloudflare_dns_record.tunnel_bluesky
+	to   = cloudflare_dns_record.bluesky_vps_root_ipv4
+}
+
+resource "cloudflare_dns_record" "bluesky_vps_root_ipv4" {
 	zone_id = var.cloudflare_zone_id
 	name = "bluesky.${var.domain_name}"
-	type = "CNAME"
-	comment = "Bluesky PDS via Cloudflare Tunnel"
-	content = "${var.cloudflare_tunnel_id}.cfargotunnel.com"
-	proxied = true
+	type = "A"
+	comment = "Bluesky PDS direct WAN A record IPv4."
+	content = var.lab_ipv4_address
+	proxied = false
+	ttl = 1
+}
+
+resource "cloudflare_dns_record" "bluesky_vps_wildcard_ipv4" {
+	zone_id = var.cloudflare_zone_id
+	name = "*.bluesky.${var.domain_name}"
+	type = "A"
+	comment = "Bluesky PDS direct WAN wildcard A record IPv4."
+	content = var.lab_ipv4_address
+	proxied = false
 	ttl = 1
 }
 
 # AT Protocol resolves handles with the preferred _atproto DNS TXT method.
-# The public *.bluesky record is intentionally absent: Cloudflare's free
-# Universal SSL does not cover second-level wildcards, and Total TLS excludes
-# tunnel hostnames. Local split-horizon *.bluesky A records remain in UniFi.
+# The public *.bluesky A record above is DNS-only, so Cloudflare Universal SSL
+# does not need to cover second-level wildcards. Local split-horizon *.bluesky
+# A records remain in UniFi.
 resource "cloudflare_dns_record" "bluesky_handle_txt" {
 	zone_id = var.cloudflare_zone_id
 	name = "_atproto.petmouse.bluesky.${var.domain_name}"
