@@ -1,0 +1,12 @@
+---
+# openmediavault is the NAS and the k3s server at 10.9.20.14.
+k3s_server_host: "openmediavault"
+k3s_server_ip: "10.9.20.14"
+k3s_server_url: "https://{{ k3s_server_ip }}:6443"
+
+# Replace this with the exact output of `k3s --version` on openmediavault
+# during preflight. The agent should match the server version.
+k3s_version: "v1.33.5+k3s1"
+
+k3s_node_ip: "10.9.20.15"
+k3s_token: "{{ lookup('env', 'K3S_TOKEN') | default('', true) }}"

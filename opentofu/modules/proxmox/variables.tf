@@ -29,3 +29,9 @@ variable "lan_ipv4_prefix" {
 	type = string
 	description = "Subnet in IPv4 space. X-es in X.X.X.y address space."
 }
+
+variable "k3s_worker_started" {
+  type        = bool
+  default     = false
+  description = "Whether to start k3s-worker-1. Keep false until its UniFi DHCP reservation exists and SSH access has been configured."
+}

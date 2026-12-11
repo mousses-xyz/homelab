@@ -2,6 +2,17 @@ include "root" {
   path = find_in_parent_folders("root.hcl")
 }
 
+# The worker MAC is assigned by Proxmox. Read it from the proxmox unit so the
+# DHCP reservation and DNS record cannot drift from the VM's actual NIC.
+dependency "proxmox" {
+  config_path = "../proxmox"
+
+  mock_outputs = {
+    k3s_worker_1_mac = "00:00:00:00:00:00"
+  }
+  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
+}
+
 terraform {
   source = "../modules/unifi"
 
@@ -25,4 +36,8 @@ provider "unifi" {
   request_timeout_seconds = var.unifi_request_timeout_seconds
 }
 EOF
+}
+
+inputs = {
+  k3s_worker_1_mac = dependency.proxmox.outputs.k3s_worker_1_mac
 }

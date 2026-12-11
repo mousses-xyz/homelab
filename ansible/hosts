@@ -9,6 +9,10 @@ ansible_ssh_private_key_file=/Users/petermousses/.ssh/raspberrypi
 [vps]
 bluesky.mousses.xyz
 
+# k3s-worker-1 is not added yet. Add a [k3s_workers] group with
+# k3s-worker-1.mousses.xyz after its SSH public key is configured and the VM
+# has completed its first boot.
+
 [darwin]
 dock.mousses.xyz ansible_user=petermousses ansible_connection=local ansible_python_interpreter=/usr/local/bin/python3
 

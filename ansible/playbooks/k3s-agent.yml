@@ -1,0 +1,92 @@
+---
+# k3s-worker-1 is intentionally not in ansible/hosts yet. Add it to a
+# [k3s_workers] group only after its SSH public key is configured and the VM
+# has completed its first boot. This playbook is ready for that step.
+#
+# Run from the ansible/ directory with K3S_TOKEN set. Never commit the token.
+- name: Join k3s workers
+  hosts: k3s_workers
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Require K3S_TOKEN
+      ansible.builtin.assert:
+        that:
+          - k3s_token | length > 0
+        fail_msg: "Set K3S_TOKEN before running this playbook."
+        quiet: true
+
+    - name: Wait for cloud-init
+      ansible.builtin.command: cloud-init status --wait
+      register: cloud_init
+      changed_when: false
+      failed_when: cloud_init.rc not in [0, 2]
+      retries: 30
+      delay: 10
+      until: cloud_init.rc in [0, 2]
+
+    - name: Require the reserved address
+      ansible.builtin.assert:
+        that:
+          - ansible_default_ipv4.address == k3s_node_ip
+        fail_msg: >-
+          Expected {{ k3s_node_ip }}, got {{ ansible_default_ipv4.address }}.
+          Check the UniFi DHCP reservation before joining.
+
+    - name: Install base packages
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - conntrack
+          - curl
+          - iptables
+          - qemu-guest-agent
+        state: present
+        update_cache: true
+
+    - name: Enable qemu-guest-agent
+      ansible.builtin.systemd:
+        name: qemu-guest-agent
+        enabled: true
+        state: started
+
+    - name: Create k3s config directory
+      ansible.builtin.file:
+        path: /etc/rancher/k3s
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Write k3s agent config
+      ansible.builtin.copy:
+        dest: /etc/rancher/k3s/config.yaml
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          server: {{ k3s_server_url }}
+          token: {{ k3s_token }}
+          node-name: {{ inventory_hostname_short }}
+          node-ip: {{ k3s_node_ip }}
+          node-label:
+            - node-role.kubernetes.io/worker=true
+            - topology.kubernetes.io/zone=proxmox
+            - svccontroller.k3s.cattle.io/enablelb=false
+      no_log: true
+
+    - name: Install k3s agent
+      ansible.builtin.shell: |
+        curl -sfL https://get.k3s.io | \
+          INSTALL_K3S_VERSION="{{ k3s_version }}" \
+          K3S_URL="{{ k3s_server_url }}" \
+          sh -
+      args:
+        creates: /etc/systemd/system/k3s-agent.service
+
+    - name: Ensure k3s agent is enabled and running
+      ansible.builtin.systemd:
+        name: k3s-agent
+        enabled: true
+        state: started
