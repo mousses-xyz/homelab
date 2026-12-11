@@ -103,8 +103,9 @@ resource "proxmox_virtual_environment_vm" "thesis" {
   }
 }
 
-# Retired PDS VM. The PDS now runs in k3s behind the Cloudflare Tunnel, so this
-# VM stays powered off and must not start with the host.
+# Retired PDS VM. The PDS now runs in k3s and is published directly through
+# Traefik on the WAN 443 port forward, so this VM stays powered off and must
+# not start with the host.
 resource "proxmox_virtual_environment_vm" "pds" {
   node_name = var.proxmox_primary_node_name
   vm_id     = 104

@@ -109,7 +109,8 @@ resource "unifi_dns_policy" "dns_wildcard_pds_mousses_xyz" {
   weight             = null
 }
 
-# DNS A record: bluesky.mousses.xyz -> 10.9.20.14.
+# Local DNS A record: bluesky.mousses.xyz -> 10.9.20.14.
+# Public DNS is an A-only record for the WAN address; this is the LAN override.
 resource "unifi_dns_policy" "dns_bluesky_mousses_xyz" {
   domain             = "bluesky.mousses.xyz"
   enabled            = true
@@ -130,7 +131,8 @@ resource "unifi_dns_policy" "dns_bluesky_mousses_xyz" {
   weight             = null
 }
 
-# DNS A record: *.bluesky.mousses.xyz -> 10.9.20.14.
+# Local DNS A record: *.bluesky.mousses.xyz -> 10.9.20.14.
+# Public DNS is an A-only wildcard for the WAN address; this is the LAN override.
 resource "unifi_dns_policy" "dns_wildcard_bluesky_mousses_xyz" {
   domain             = "*.bluesky.mousses.xyz"
   enabled            = true
@@ -449,8 +451,10 @@ resource "unifi_dns_policy" "client_local_dns" {
 # The LAN ULA IID encodes the IPv4 address, for example:
 #   10.9.20.1 -> fd00:beef:cafe:1:10:9:20:1
 #
-# Bluesky and *.pds are omitted because the PDS moved to Kubernetes and its
-# public/local AAAA records were removed in favor of the Traefik IPv4 path.
+# Bluesky and *.pds are omitted because the PDS is published over IPv4 only:
+# public DNS is an A-only record for the WAN path, and local DNS points at
+# Traefik's IPv4 address. No AAAA record is published, so LAN clients do not
+# hairpin through Cloudflare.
 # Minecraft keeps its local AAAA records even though its public AAAA records
 # were removed.
 locals {

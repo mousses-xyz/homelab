@@ -30,7 +30,7 @@ resource "cloudflare_dns_record" "bluesky_vps_wildcard_ipv4" {
 # AT Protocol resolves handles with the preferred _atproto DNS TXT method.
 # The public *.bluesky A record above is DNS-only, so Cloudflare Universal SSL
 # does not need to cover second-level wildcards. Local split-horizon *.bluesky
-# A records remain in UniFi.
+# A records remain in UniFi. No AAAA is published: the PDS is IPv4-only.
 resource "cloudflare_dns_record" "bluesky_handle_txt" {
 	zone_id = var.cloudflare_zone_id
 	name = "_atproto.petmouse.bluesky.${var.domain_name}"

@@ -51,8 +51,24 @@ firewall zones are locked by UniFi and must not be managed as resources.
 
 The `Bluesky` port forward is intentionally unmanaged: it uses
 `pfwd_interface = "all"`, which this provider version cannot represent (it
-accepts only `wan`, `wan2`, or `both`). The Minecraft Java and Bedrock forwards
-were removed, leaving the Bluesky rule as the only WAN port forward.
+accepts only `wan`, `wan2`, or `both`). It is the only public PDS ingress and
+must be:
+
+- **Enabled:** true
+- **WAN interface:** all
+- **Protocol:** TCP 443 (add UDP 443 only if HTTP/3 is required)
+- **Destination port:** 443
+- **Forward IP:** `10.9.20.14` (Traefik)
+- **Forward port:** 443
+
+Do not point it at the retired PDS VM `10.9.20.12`; that VM is powered off.
+The Minecraft Java and Bedrock forwards were removed, leaving the Bluesky rule
+as the only WAN port forward.
+
+The PDS no longer uses the Cloudflare Tunnel. Public DNS for `bluesky` and
+`*.bluesky` is DNS-only (`proxied = false`) and points at the WAN address;
+Traefik terminates TLS with the `pds-tls` certificate. Because the public
+record is A-only, resolvers no longer return Cloudflare AAAA for the PDS.
 
 ## LAN IPv6
 
@@ -67,11 +83,12 @@ legacy Network API):
 - **Client Address Assignment:** SLAAC
 - **Router Advertisement:** enabled, priority high
 
-The delegated prefix is dynamic. The PDS runs in k3s behind Traefik and uses the
-public IPv4 `A` record; its public and local AAAA records were removed during
-that migration. Minecraft's public AAAA records were also removed, but its local
-AAAA records remain for LAN IPv6 clients. The legacy `Bluesky IPv6` firewall
-policy and its External → Internal ordering were removed.
+The delegated prefix is dynamic. The PDS runs in k3s behind Traefik and is
+published directly through the WAN IPv4 `A` record and the manual 443 forward;
+its public and local AAAA records were removed during that migration.
+Minecraft's public AAAA records were also removed, but its local AAAA records
+remain for LAN IPv6 clients. The legacy `Bluesky IPv6` firewall policy and its
+External → Internal ordering were removed.
 
 Local AAAA records for the remaining manually-defined names use the VLAN ULA
 prefix with the IPv4 address encoded in the interface identifier, for example
@@ -105,3 +122,13 @@ State is stored in S3 at
   hosts either have no ULA or use a privacy/EUI-64 address that is not stable.
   The manually-defined names above have explicit AAAA records using the encoded
   convention, including `omv.mousses.xyz`.
+- The local `bluesky`, `*.bluesky`, `pds`, and `*.pds` A records point at
+  Traefik (`10.9.20.14`). The policies are site-wide, so clients on VLANs that
+  cannot reach `10.9.20.14` (for example AI or Guest) will time out. Add a
+  firewall allowance for those VLANs or scope the records if they need the PDS.
+- LAN clients using DoH/Private DNS resolve the public WAN `A` instead of the
+  UniFi record. Verify UDR7 NAT reflection/hairpin for
+  `bluesky.mousses.xyz:443`; otherwise those clients cannot reach the PDS from
+  inside the LAN.
+- PDS probe/storage hardening is tracked separately in the `kubernetes`
+  repository. This unit only manages ingress and DNS.
