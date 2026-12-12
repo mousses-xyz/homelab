@@ -1,7 +1,8 @@
 # k3s Worker VM Plan: `k3s-worker-1`
 
-**Status:** Implementation in progress — Proxmox apply blocked on API token effective permissions; preflight and first boot pending  
+**Status:** Phase 1 complete — VM 115 created stopped; UniFi reservation and first boot pending  
 **Date:** 2026-12-11  
+**Updated:** 2026-12-12 — Proxmox apply succeeded after fixing the token/user privilege intersection  
 **Primary repo:** `homelab` (VM, network, automation)  
 **Related repo:** `kubernetes` (cluster inventory and migration policy)  
 **Working branch:** `feat/cluster-vm`, reset to `origin/develop` (`7af4e52`)  
@@ -19,7 +20,7 @@ This plan does **not** move existing workloads. Every application currently pinn
 |---|---|---|---|
 | `openmediavault` | `10.9.20.14` | k3s server + NAS | Debian 12, k3s `v1.33.5+k3s1`; single server; high CPU/memory reservations. |
 | `redqueen` | `10.9.20.242` | AI worker | Already joined; tainted `ai.mousses.xyz/inference=true:NoSchedule`. |
-| `k3s-worker-1` | `10.9.20.15` | General worker | New Proxmox VM described by this plan; joined but cordoned. |
+| `k3s-worker-1` | `10.9.20.15` | General worker | VM 115 created stopped; UniFi reservation, first boot, join, and cordon pending. |
 | `kitty` | `10.9.20.5` | Proxmox host | Existing VMs use bridge `LAN1` and datastore `local-zfs`. |
 | `claude-1` | `10.7.27.6` | AI VLAN dev VM | Not in scope. |
 
@@ -186,6 +187,8 @@ terragrunt apply
 
 `k3s_worker_started` remains `false`. The VM exists, its MAC is in OpenTofu output, and it has not booted.
 
+**Result (2026-12-12):** complete. Proxmox downloaded the dated Debian image, verified its SHA-512, created VM `115` stopped, and generated the NIC MAC. Read the MAC with `terragrunt output k3s_worker_1_mac`.
+
 ### Phase 2 — create the reservation and DNS
 
 ```bash
@@ -266,15 +269,16 @@ that `tofu@pve` does not also have there. This is documented under "API Tokens"
 in the Proxmox user-management manual and implemented in
 `PVE::RPCEnvironment::permissions`.
 
-The result is that adding `DownloadURL`/`SysDownload`/`PVEDatastoreAdmin` only
-to the token is not sufficient. The owning user `tofu@pve` must also have
+Adding `DownloadURL`/`SysDownload`/`PVEDatastoreAdmin` only to the token is not
+sufficient. The owning user `tofu@pve` must also have
 `Datastore.AllocateTemplate` on `/storage/local` and either `Sys.Audit` plus
 `Sys.Modify` on `/` or `Sys.AccessNetwork` on `/nodes/kitty`. Otherwise the
 intersection removes those privileges and the `download-url` call returns a bare
 403. The provider hides the useful detail because its error parser strips the
-parenthetical path and privilege from Proxmox's message.
+parenthetical path and privilege from Proxmox's message. This blocked the first
+apply; granting the same roles to `tofu@pve` as well as the token fixed it.
 
-Before retrying the download:
+Keep these checks for any future privilege-separated token:
 
 - [ ] Mirror the token's ACL entries onto the user `tofu@pve` (same path and
       role), or disable privilege separation on the token.
