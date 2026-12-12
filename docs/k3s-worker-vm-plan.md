@@ -47,6 +47,7 @@ This plan does **not** move existing workloads. Every application currently pinn
 | SSH access | Key-based, user `peter`; ECDSA P-384 user key in the gitignored `auto.tfvars` |
 | SSH key exchange | `mlkem768x25519-sha256` (RFC 10024 hybrid), OpenSSH 10.0 default |
 | SSH host key | Default Debian host keys initially; rotate to P-384 after join |
+| PQC rotation | P-384 + ML-KEM hybrid now; ML-DSA-87 + P-384 composite next; pure ML-DSA-87/ML-KEM-1024 final |
 | Ansible inventory | Deferred until the SSH key and first boot are verified |
 
 ### 3.1 MAC dependency
