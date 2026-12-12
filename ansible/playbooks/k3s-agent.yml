@@ -34,6 +34,20 @@
           Expected {{ k3s_node_ip }}, got {{ ansible_default_ipv4.address }}.
           Check the UniFi DHCP reservation before joining.
 
+    - name: Read effective sshd configuration
+      ansible.builtin.command: sshd -T
+      register: sshd_effective
+      changed_when: false
+
+    - name: Require hybrid post-quantum key exchange
+      ansible.builtin.assert:
+        that:
+          - "'mlkem768x25519-sha256' in sshd_effective.stdout"
+        fail_msg: >-
+          sshd is not offering mlkem768x25519-sha256. Upgrade OpenSSH before
+          joining.
+        quiet: true
+
     - name: Install base packages
       ansible.builtin.apt:
         name:

@@ -1,6 +1,6 @@
 # k3s Worker VM Plan: `k3s-worker-1`
 
-**Status:** Phase 1 complete — VM 115 created stopped; UniFi reservation and first boot pending  
+**Status:** Phase 1 complete — SSH key algorithm selected (ECDSA P-384 + ML-KEM hybrid); UniFi reservation and first boot pending  
 **Date:** 2026-12-11  
 **Updated:** 2026-12-12 — Proxmox apply succeeded after fixing the token/user privilege intersection  
 **Primary repo:** `homelab` (VM, network, automation)  
@@ -44,7 +44,9 @@ This plan does **not** move existing workloads. Every application currently pinn
 | k3s taint | None |
 | ServiceLB | Disabled via `svccontroller.k3s.cattle.io/enablelb=false` |
 | Scheduling | Cordoned until the stage-3 migration gate is satisfied |
-| SSH access | Deferred; key configured before the VM's first boot |
+| SSH access | Key-based, user `peter`; ECDSA P-384 user key in the gitignored `auto.tfvars` |
+| SSH key exchange | `mlkem768x25519-sha256` (RFC 10024 hybrid), OpenSSH 10.0 default |
+| SSH host key | Default Debian host keys initially; rotate to P-384 after join |
 | Ansible inventory | Deferred until the SSH key and first boot are verified |
 
 ### 3.1 MAC dependency
@@ -82,6 +84,47 @@ This gives the reservation a natural dependency on the VM and prevents the MAC f
 - The `vm_ssh_public_key` variable and cloud-init `user_account` block are in the module, but the key value is **not committed**. Add it to the gitignored `auto.tfvars` before setting `k3s_worker_started = true`; a precondition blocks the start otherwise.
 - `ansible/hosts` does not yet contain a `[k3s_workers]` entry. The playbook and group vars are present but not wired to a host.
 - No workloads or PVs move to this node.
+
+### 3.3 SSH cryptography
+
+The NSA advisory **"Immediate Actions to Push Toward Post-Quantum"** (PP-26-4956,
+2026-12-02) asks operators to inventory algorithms not approved in CNSA 2.0 or
+CNSA 1.0, including "elliptic curves other than P-384 or P-521 for ECDH or
+ECDSA, EdDSA". Cryptographers read that as 256-bit curves (P-256, X25519,
+Ed25519) being likely broken or significantly weaker, while P-384/P-521 and
+RSA 3072 are interim options and ML-KEM/ML-DSA are the target. The joint
+ONCD/NSA/CISA statement says there is no immediate widespread threat, but new
+keys should avoid the flagged 256-bit curves.
+
+| Layer | Choice | Why |
+|---|---|---|
+| SSH user key | ECDSA P-384 (`ecdsa-sha2-nistp384`) | Compatible with stock Debian 13 OpenSSH 10.0, macOS, Ansible, Proxmox, and cloud-init. P-384 is the advisory's approved interim curve; Ed25519 and P-256 are flagged. |
+| SSH key exchange | `mlkem768x25519-sha256` (RFC 10024 X25519MLKEM768) | PQ-hybrid, default on Debian 13 OpenSSH 10.0. The advisory explicitly points to RFC 10024 for hybrid key exchange; the ML-KEM half protects even if X25519 is weakened. |
+| SSH host key | Default Debian host keys initially; rotate to P-384 after join | Debian's default host keys are P-256/Ed25519, which are flagged. Rotation is a follow-up because it changes `known_hosts`. |
+| PQ signatures | Deferred | `ssh-mldsa44-ed25519` is enabled in OpenSSH 10.6p2 (trixie-backports, Homebrew), but it includes Ed25519, requires 10.6 on both ends, and is not CNSA 2.0. The ML-DSA-87 + P-384 composite is in OpenSSH current (2026-12-05) but not released. Strict CNSA 2.0 (ML-KEM-1024/ML-DSA-87) is not available in OpenSSH today. |
+
+Generate the worker key explicitly as P-384; do not accept the `ssh-keygen`
+default (Ed25519):
+
+```bash
+ssh-keygen -t ecdsa -b 384 -f ~/.ssh/k3s_worker -C "peter@k3s-worker-1"
+cat ~/.ssh/k3s_worker.pub
+```
+
+The public key line starts with `ecdsa-sha2-nistp384`. After first boot,
+verify the negotiated key exchange:
+
+```bash
+ssh -vvv -i ~/.ssh/k3s_worker peter@10.9.20.15 2>&1 | grep 'kex: algorithm'
+```
+
+Expected: `kex: algorithm: mlkem768x25519-sha256`. If the client is older than
+OpenSSH 9.9, upgrade it (Homebrew `openssh` 10.6p2) or accept the
+`sntrup761x25519-sha512@openssh.com` fallback (OpenSSH 9.0+). On the worker:
+
+```bash
+sudo sshd -T | grep -i kexalgorithms
+```
 
 ## 4. Image integrity
 
@@ -172,7 +215,7 @@ k3s_node_ip: "10.9.20.15"
 k3s_token: "{{ lookup('env', 'K3S_TOKEN') | default('', true) }}"
 ```
 
-`ansible/playbooks/k3s-agent.yml` waits for cloud-init, verifies the reserved address, installs base packages, writes a root-only `/etc/rancher/k3s/config.yaml`, installs the pinned k3s agent, and enables `k3s-agent`. It is intentionally not wired into `ansible/hosts` yet.
+`ansible/playbooks/k3s-agent.yml` waits for cloud-init, verifies the reserved address, asserts that `sshd` offers `mlkem768x25519-sha256`, installs base packages, writes a root-only `/etc/rancher/k3s/config.yaml`, installs the pinned k3s agent, and enables `k3s-agent`. It is intentionally not wired into `ansible/hosts` yet.
 
 ## 6. Apply order
 
@@ -201,10 +244,10 @@ The UniFi unit reads `k3s_worker_1_mac` from the Proxmox state. The reservation 
 
 ### Phase 3 — configure access and start the VM
 
-1. Add the public key to the gitignored `opentofu/modules/proxmox/auto.tfvars` as `vm_ssh_public_key`. The module already has the variable, the conditional cloud-init `user_account` block for `peter`, and a precondition that refuses to start the VM without a key.
+1. Generate the key as ECDSA P-384 (see §3.3) and add the public key to the gitignored `opentofu/modules/proxmox/auto.tfvars` as `vm_ssh_public_key`. The module already has the variable, the conditional cloud-init `user_account` block for `peter`, and a precondition that refuses to start the VM without a key.
 2. Set `k3s_worker_started = true` in the same file.
 3. Apply the Proxmox unit again.
-4. Verify SSH, `cloud-init status --wait`, and passwordless sudo (`sudo -n true`). The `peter` user uses the Debian default-user template; if sudo is unavailable, switch the cloud-init username to `debian` or add a user-data snippet.
+4. Verify SSH, `cloud-init status --wait`, passwordless sudo (`sudo -n true`), and that `ssh -vvv` negotiated `mlkem768x25519-sha256`. The `peter` user uses the Debian default-user template; if sudo is unavailable, switch the cloud-init username to `debian` or add a user-data snippet.
 5. Add `k3s-worker-1.mousses.xyz` to `[k3s_workers]` in `ansible/hosts`.
 6. Run the Ansible playbook with `K3S_TOKEN` set.
 
@@ -333,3 +376,9 @@ Then remove the Proxmox VM resource and the UniFi reservation/DNS entry through 
 - `kubernetes/nas-backed-volume-migration-plan.md`
 - Debian cloud images: <https://cloud.debian.org/images/cloud/trixie/latest/>
 - Proxmox `download-url` API and checksum handling: `PVE::Tools::download_file_from_url`
+- NSA advisory **Immediate Actions to Push Toward Post-Quantum** (PP-26-4956, 2026-12-02): <https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA-IMMEDIATE-ACTIONS-TO-PUSH-TOWARD-POST-QUANTUM.PDF>
+- NSA press release, 2026-12-02: <https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/>
+- Filippo Valsorda, "What to Make of the NSA Advisory": <https://words.filippo.io/nsa-advisory/>
+- OpenSSH 10.6 release notes (hybrid `ssh-mldsa44-ed25519` signatures): <https://www.openssh.org/txt/release-10.6>
+- IETF RFC 10024 (X25519MLKEM768 hybrid key exchange): <https://www.rfc-editor.org/rfc/rfc10024>
+- Debian trixie-backports `openssh-server` 10.6p2: <https://packages.debian.org/trixie-backports/openssh-server>
