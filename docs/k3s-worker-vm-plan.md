@@ -1,6 +1,6 @@
 # k3s Worker VM Plan: `k3s-worker-1`
 
-**Status:** Implementation in progress — preflight and first boot pending  
+**Status:** Implementation in progress — Proxmox apply blocked on API token effective permissions; preflight and first boot pending  
 **Date:** 2026-12-11  
 **Primary repo:** `homelab` (VM, network, automation)  
 **Related repo:** `kubernetes` (cluster inventory and migration policy)  
@@ -255,6 +255,36 @@ A taint is not currently needed. Cordon prevents application scheduling. If a ta
 - [ ] SSH public key ready for `peter`.
 - [ ] Way to run Terragrunt with Proxmox, UniFi, and AWS state credentials.
 - [ ] Way to run Ansible against the worker after first boot.
+
+### 8.1 API token effective permissions
+
+The Proxmox API token is owned by `tofu@pve` and has privilege separation
+enabled (`privsep=1`). Proxmox does **not** use the token's ACLs alone in that
+mode: the token's effective permissions are the **intersection** of the token's
+ACLs and the owning user's ACLs. A token can never have a privilege on a path
+that `tofu@pve` does not also have there. This is documented under "API Tokens"
+in the Proxmox user-management manual and implemented in
+`PVE::RPCEnvironment::permissions`.
+
+The result is that adding `DownloadURL`/`SysDownload`/`PVEDatastoreAdmin` only
+to the token is not sufficient. The owning user `tofu@pve` must also have
+`Datastore.AllocateTemplate` on `/storage/local` and either `Sys.Audit` plus
+`Sys.Modify` on `/` or `Sys.AccessNetwork` on `/nodes/kitty`. Otherwise the
+intersection removes those privileges and the `download-url` call returns a bare
+403. The provider hides the useful detail because its error parser strips the
+parenthetical path and privilege from Proxmox's message.
+
+Before retrying the download:
+
+- [ ] Mirror the token's ACL entries onto the user `tofu@pve` (same path and
+      role), or disable privilege separation on the token.
+- [ ] Confirm `Datastore.AllocateTemplate` is present for both the user and the
+      token on `/storage/local`.
+- [ ] Confirm either `Sys.Audit` + `Sys.Modify` on `/`, or `Sys.AccessNetwork`
+      on `/nodes/kitty`, is present for both.
+- [ ] Verify with **Datacenter → Permissions → API Tokens → select the token →
+      Show Permissions**. That view calls `/access/permissions` and shows the
+      effective, intersected privileges, not just the ACL entries.
 
 ## 9. Verification
 
