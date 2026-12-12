@@ -35,3 +35,9 @@ variable "k3s_worker_started" {
   default     = false
   description = "Whether to start k3s-worker-1. Keep false until its UniFi DHCP reservation exists and SSH access has been configured."
 }
+
+variable "vm_ssh_public_key" {
+  type        = string
+  default     = ""
+  description = "SSH public key installed for the peter user on OpenTofu-managed VMs. Required before k3s-worker-1 is started."
+}

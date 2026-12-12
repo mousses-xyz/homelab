@@ -79,7 +79,7 @@ This gives the reservation a natural dependency on the VM and prevents the MAC f
 
 ### 3.2 Deferred work
 
-- `vm_ssh_public_key` and the cloud-init `user_account` block are **not added yet**. The VM is created stopped; do not start it until the key is configured.
+- The `vm_ssh_public_key` variable and cloud-init `user_account` block are in the module, but the key value is **not committed**. Add it to the gitignored `auto.tfvars` before setting `k3s_worker_started = true`; a precondition blocks the start otherwise.
 - `ansible/hosts` does not yet contain a `[k3s_workers]` entry. The playbook and group vars are present but not wired to a host.
 - No workloads or PVs move to this node.
 
@@ -201,10 +201,10 @@ The UniFi unit reads `k3s_worker_1_mac` from the Proxmox state. The reservation 
 
 ### Phase 3 — configure access and start the VM
 
-1. Add the `vm_ssh_public_key` variable and cloud-init `user_account` block.
-2. Set `k3s_worker_started = true` in the gitignored `opentofu/modules/proxmox/auto.tfvars`.
+1. Add the public key to the gitignored `opentofu/modules/proxmox/auto.tfvars` as `vm_ssh_public_key`. The module already has the variable, the conditional cloud-init `user_account` block for `peter`, and a precondition that refuses to start the VM without a key.
+2. Set `k3s_worker_started = true` in the same file.
 3. Apply the Proxmox unit again.
-4. Verify SSH and `cloud-init status --wait`.
+4. Verify SSH, `cloud-init status --wait`, and passwordless sudo (`sudo -n true`). The `peter` user uses the Debian default-user template; if sudo is unavailable, switch the cloud-init username to `debian` or add a user-data snippet.
 5. Add `k3s-worker-1.mousses.xyz` to `[k3s_workers]` in `ansible/hosts`.
 6. Run the Ansible playbook with `K3S_TOKEN` set.
 

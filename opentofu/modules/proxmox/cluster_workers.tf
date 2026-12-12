@@ -73,7 +73,22 @@ resource "proxmox_virtual_environment_vm" "k3s_worker_1" {
       }
     }
 
-    # Deferred: add the vm_ssh_public_key user_account before first boot. The
-    # VM stays stopped until that key and the UniFi reservation are in place.
+    # Proxmox generates the default cloud-init user from `ciuser` and the
+    # default Debian user template. The key is intentionally supplied from the
+    # gitignored auto.tfvars, not committed.
+    dynamic "user_account" {
+      for_each = trimspace(var.vm_ssh_public_key) != "" ? [1] : []
+      content {
+        username = "peter"
+        keys     = [trimspace(var.vm_ssh_public_key)]
+      }
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = !var.k3s_worker_started || trimspace(var.vm_ssh_public_key) != ""
+      error_message = "Set vm_ssh_public_key in the gitignored auto.tfvars before setting k3s_worker_started = true."
+    }
   }
 }
