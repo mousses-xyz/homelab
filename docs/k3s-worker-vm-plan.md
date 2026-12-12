@@ -126,6 +126,52 @@ OpenSSH 9.9, upgrade it (Homebrew `openssh` 10.6p2) or accept the
 sudo sshd -T | grep -i kexalgorithms
 ```
 
+### 3.4 Fully post-quantum SSH: blockers
+
+"Fully PQ" here means pure ML-KEM (ideally ML-KEM-1024) for key exchange and
+pure ML-DSA (ideally ML-DSA-87) for host and user signatures, with no X25519,
+Ed25519, ECDSA, or RSA in the handshake.
+
+It is not deployable with a compatible, released SSH stack today:
+
+- **Mainline OpenSSH has no pure PQ key type or KEX.** OpenSSH 10.6 provides
+  only the hybrid `mlkem768x25519-sha256` KEX and the hybrid
+  `ssh-mldsa44-ed25519` signature key. The pure ML-DSA SSH draft
+  (`draft-sfluhrer-ssh-mldsa`) is not implemented in mainline. The 2026-12-05
+  commit adds an ML-DSA-87 + ECDSA P-384 composite, which is still hybrid and
+  unreleased.
+- **The clients are the bottleneck.** Stock Debian 13 ships OpenSSH 10.0 (no
+  ML-DSA keys at all), macOS ships 9.9/10.x (no ML-DSA), and Ansible uses the
+  system `ssh`. The Proxmox provider's Go SSH client has no ML-DSA support.
+- **Pure PQ removes the fallback.** A hybrid is at least as strong as its PQ
+  component; the classical half is a hedge against a flaw in the new algorithm.
+  The NSA advisory explicitly allows RFC 10024 hybrid KEX and says P-384/RSA
+  3072 are acceptable interim signature options. Abandoning the classical half
+  does not increase PQ security.
+- **The only deployable pure option is OQS-OpenSSH.** It supports pure
+  `mlkem1024-sha384` and `mldsa87`, but it is a fork: it must be built and
+  pinned on both the worker and the Mac, Ansible must use that `ssh` binary,
+  the Proxmox provider cannot use it, macOS may reject unsigned custom
+  binaries, and liboqs is not FIPS-validated. It is not formal CNSA 2.0
+  compliance.
+- **CNSA 2.0 adds a validation requirement.** Even matching the algorithms
+  (ML-KEM-1024, ML-DSA-87, AES-256, SHA-384/512) is not enough for NSS
+  compliance; the implementation must be validated. No OpenSSH build currently
+  meets that bar.
+
+The planned rotation is:
+
+1. **Now:** ECDSA P-384 user key + `mlkem768x25519-sha256` hybrid KEX (this plan).
+2. **Next:** OpenSSH 10.7+ ML-DSA-87 + P-384 composite keys, when released and
+   shipped by Debian/macOS. Still hybrid, but PQ-strong and uses the approved
+   P-384 curve.
+3. **Final:** pure ML-DSA-87 + ML-KEM-1024 once mainline OpenSSH (or a
+   validated product) supports it.
+
+Do not build OQS-OpenSSH for this worker unless the compatibility, validation,
+and update tradeoffs are explicitly accepted. The homelab is not an NSS; the
+advisory is a direction, not a certification.
+
 ## 4. Image integrity
 
 The image is downloaded by `proxmox_download_file` with `content_type = "import"` and a SHA-512 checksum.
@@ -382,3 +428,5 @@ Then remove the Proxmox VM resource and the UniFi reservation/DNS entry through 
 - OpenSSH 10.6 release notes (hybrid `ssh-mldsa44-ed25519` signatures): <https://www.openssh.org/txt/release-10.6>
 - IETF RFC 10024 (X25519MLKEM768 hybrid key exchange): <https://www.rfc-editor.org/rfc/rfc10024>
 - Debian trixie-backports `openssh-server` 10.6p2: <https://packages.debian.org/trixie-backports/openssh-server>
+- IETF pure ML-DSA for SSH draft: <https://datatracker.ietf.org/doc/draft-sfluhrer-ssh-mldsa/>
+- OQS-OpenSSH (pure `mlkem1024-sha384` / `mldsa87` fork): <https://github.com/open-quantum-safe/openssh>
