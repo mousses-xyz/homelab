@@ -334,8 +334,7 @@ No application or platform manifest is required to join the node. K3s registers 
 Companion changes in the `kubernetes` repository:
 
 - `scripts/k3s/finalize-worker.py` (with `scripts/k3s/test_finalize_worker.py`) runs on `openmediavault` to label, cordon, and verify a joined worker.
-- `hosts/k3s-worker-1/README.md` records the node identity, labels, ServiceLB state, cordon policy, storage rules, and verification commands. It notes that the host is managed by the [homelab repository](https://github.com/mousses-xyz/homelab). **Not yet added.**
-- `nas-backed-volume-migration-plan.md` and `nas-backed-volume-migration-working-context.md` still need the approved exception and cordoned state recorded.
+- `hosts/k3s-worker-1/README.md` records the node identity, labels, ServiceLB state, cordon policy, storage rules, and verification commands. It notes that the host is managed by the [homelab repository](https://github.com/mousses-xyz/homelab).
 - `nas-backed-volume-migration-plan.md` records the approved exception: the node may be joined but remains cordoned until stage 3 is complete.
 - `nas-backed-volume-migration-working-context.md` records the current cordoned state.
 - The worker does not need a Kubernetes repo checkout. OMV remains the apply host; run `git pull --ff-only` there before applying future manifest changes.
