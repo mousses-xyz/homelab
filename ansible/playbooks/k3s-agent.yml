@@ -84,11 +84,13 @@
           token: {{ k3s_token }}
           node-name: {{ inventory_hostname_short }}
           node-ip: {{ k3s_node_ip }}
+          # node-role.kubernetes.io/worker=true is applied with kubectl label
+          # after join: kubelet rejects node-role.kubernetes.io/* in --node-labels.
           node-label:
-            - node-role.kubernetes.io/worker=true
             - topology.kubernetes.io/zone=proxmox
             - svccontroller.k3s.cattle.io/enablelb=false
       no_log: true
+      notify: Restart k3s agent
 
     - name: Install k3s agent
       ansible.builtin.shell: |
@@ -98,9 +100,18 @@
           sh -
       args:
         creates: /etc/systemd/system/k3s-agent.service
+      environment:
+        K3S_TOKEN: "{{ k3s_token }}"
+      no_log: true
 
     - name: Ensure k3s agent is enabled and running
       ansible.builtin.systemd:
         name: k3s-agent
         enabled: true
         state: started
+
+  handlers:
+    - name: Restart k3s agent
+      ansible.builtin.systemd:
+        name: k3s-agent
+        state: restarted
