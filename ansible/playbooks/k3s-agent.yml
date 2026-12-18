@@ -1,7 +1,9 @@
 ---
-# k3s-worker-1 is intentionally not in ansible/hosts yet. Add it to a
-# [k3s_workers] group only after its SSH public key is configured and the VM
-# has completed its first boot. This playbook is ready for that step.
+# Joins hosts in the [k3s_workers] group from ansible/hosts. Add a worker only
+# after its SSH public key is configured and the VM has completed its first
+# boot. Before joining, openmediavault must carry
+# svccontroller.k3s.cattle.io/enablelb=true so ServiceLB keeps serving ingress
+# on OMV while excluding workers labeled enablelb=false.
 #
 # Run from the ansible/ directory with K3S_TOKEN set. Never commit the token.
 - name: Join k3s workers
