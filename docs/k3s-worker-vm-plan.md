@@ -1,8 +1,8 @@
 # k3s Worker VM Plan: `k3s-worker-1`
 
-**Status:** Phases 1–4 complete — `k3s-worker-1` is joined at `v1.33.5+k3s1`, labelled, and cordoned; post-join provisioning automation follow-up in progress  
+**Status:** Phases 1–4 complete — `k3s-worker-1` is joined at `v1.33.5+k3s1`, labelled, and cordoned; OMV-side finishing script added<br>
 **Date:** 2026-12-11  
-**Updated:** 2026-12-17 — first boot, join, P-384 host-key rotation, worker label, and cordon verified  
+**Updated:** 2026-12-17 — first boot, join, P-384 host-key rotation, worker label, and cordon verified; `kubernetes/scripts/k3s/finalize-worker.py` added<br>
 **Primary repo:** `homelab` (VM, network, automation)  
 **Related repo:** `kubernetes` (cluster inventory and migration policy)  
 **Working branch:** `feat/cluster-vm` (based on `origin/develop` `7af4e52`)  
@@ -84,7 +84,7 @@ This gives the reservation a natural dependency on the VM and prevents the MAC f
 
 - The `vm_ssh_public_key` value is **not committed**; it lives in the gitignored `auto.tfvars`. The module refuses to set `k3s_worker_started = true` without it.
 - No workloads or PVs move to this node.
-- Post-join provisioning automation (worker label and cordon) is a follow-up; the current run applied them manually on `openmediavault`.
+- Post-join label/cordon provisioning is automated by `kubernetes/scripts/k3s/finalize-worker.py` run on `openmediavault`; the initial run applied the steps manually.
 
 ### 3.3 SSH cryptography
 
@@ -304,12 +304,23 @@ The UniFi unit reads `k3s_worker_1_mac` from the Proxmox state. The reservation 
 
 **Result (2026-12-17):** complete. The Proxmox apply updated only VM 115 (cloud-init user `peter` + P-384 key, `started`/`on_boot = true`). SSH, `cloud-init status --wait`, passwordless sudo, reserved address, and hybrid KEX were verified. Host keys were rotated to P-384, `ansible/hosts` was wired, and the join playbook ran with the node token supplied privately from `openmediavault`; `k3s-agent` and `qemu-guest-agent` are active and the installed k3s is `v1.33.5+k3s1`.
 
-### Phase 4 — verify and cordon
+### Phase 4 — finish, verify, and cordon
+
+After the join playbook returns, run the idempotent finishing script from the `kubernetes` checkout on `openmediavault`:
+
+```bash
+git pull --ff-only
+sudo python3 -B scripts/k3s/finalize-worker.py
+```
+
+It waits for `k3s-worker-1` to become Ready, validates the joined k3s version and the agent-applied zone/ServiceLB labels and taints, cordons the node, applies `node-role.kubernetes.io/worker=true`, and verifies no ServiceLB or non-DaemonSet pods are running on it.
+
+Manual checks remain available:
 
 ```bash
 sudo kubectl get node k3s-worker-1 -o wide
 sudo kubectl get node k3s-worker-1 --show-labels
-sudo kubectl cordon k3s-worker-1
+sudo kubectl get pods -A -o wide --field-selector spec.nodeName=k3s-worker-1
 ```
 
 Expected: `Ready` and `SchedulingDisabled`, worker/zone labels present, no `svclb-traefik-*` pod on the node.
@@ -320,9 +331,11 @@ Expected: `Ready` and `SchedulingDisabled`, worker/zone labels present, no `svcl
 
 No application or platform manifest is required to join the node. K3s registers it; the agent config applies `topology.kubernetes.io/zone=proxmox` and `svccontroller.k3s.cattle.io/enablelb=false`, and `kubectl label` applies `node-role.kubernetes.io/worker=true` after join.
 
-These companion documentation changes in the `kubernetes` repository are not yet added:
+Companion changes in the `kubernetes` repository:
 
-- `hosts/k3s-worker-1/README.md` records the node identity, labels, ServiceLB state, cordon policy, storage rules, and verification commands. It notes that the host is managed by the [homelab repository](https://github.com/mousses-xyz/homelab).
+- `scripts/k3s/finalize-worker.py` (with `scripts/k3s/test_finalize_worker.py`) runs on `openmediavault` to label, cordon, and verify a joined worker.
+- `hosts/k3s-worker-1/README.md` records the node identity, labels, ServiceLB state, cordon policy, storage rules, and verification commands. It notes that the host is managed by the [homelab repository](https://github.com/mousses-xyz/homelab). **Not yet added.**
+- `nas-backed-volume-migration-plan.md` and `nas-backed-volume-migration-working-context.md` still need the approved exception and cordoned state recorded.
 - `nas-backed-volume-migration-plan.md` records the approved exception: the node may be joined but remains cordoned until stage 3 is complete.
 - `nas-backed-volume-migration-working-context.md` records the current cordoned state.
 - The worker does not need a Kubernetes repo checkout. OMV remains the apply host; run `git pull --ff-only` there before applying future manifest changes.
@@ -429,6 +442,7 @@ Then remove the Proxmox VM resource and the UniFi reservation/DNS entry through 
 - `opentofu/unifi/terragrunt.hcl`
 - `ansible/group_vars/k3s_workers.yml`
 - `ansible/playbooks/k3s-agent.yml`
+- `kubernetes/scripts/k3s/finalize-worker.py`
 - `kubernetes/hosts/k3s-worker-1/README.md`
 - `kubernetes/nas-backed-volume-migration-plan.md`
 - Debian cloud images: <https://cloud.debian.org/images/cloud/trixie/latest/>
