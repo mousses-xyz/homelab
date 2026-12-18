@@ -39,9 +39,14 @@ The unit currently manages:
 - 3 user-defined networks: `IoT`, `Guest`, `AI`
 - 4 WiFi broadcasts
 - 6 user-defined firewall policies and 2 orderings
-- 45 DNS policies (A/AAAA records for static-IPv4 and manually-defined names)
+- 46 DNS policies (A/AAAA records for static-IPv4 and manually-defined names)
 - 3 traffic matching lists
-- 18 DHCP reservations (MAC → fixed IP)
+- 19 DHCP reservations (MAC → fixed IP)
+
+The `k3s-worker-1` reservation consumes the MAC address exported by the
+`proxmox` unit. Apply the Proxmox unit first with the worker stopped; the
+UniFi unit reads the generated MAC from that output. Start the worker only
+after this unit has created the reservation.
 
 The default `LAN` network and all six built-in firewall zones are referenced
 through data sources instead of being managed. `LAN` is system-defined and the
