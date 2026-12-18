@@ -2,7 +2,7 @@
 
 **Status:** Phases 1–4 complete — `k3s-worker-1` is joined at `v1.33.5+k3s1`, labelled, and cordoned; OMV-side finishing script added<br>
 **Date:** 2026-12-11  
-**Updated:** 2026-12-17 — first boot, join, P-384 host-key rotation, worker label, and cordon verified; `kubernetes/scripts/k3s/finalize-worker.py` added<br>
+**Updated:** 2026-12-18 — ServiceLB allow-list incident fixed and documented; `openmediavault` `enablelb=true` is required before worker join<br>
 **Primary repo:** `homelab` (VM, network, automation)  
 **Related repo:** `kubernetes` (cluster inventory and migration policy)  
 **Working branch:** `feat/cluster-vm` (based on `origin/develop` `7af4e52`)  
@@ -42,7 +42,7 @@ This plan does **not** move existing workloads. Every application currently pinn
 | k3s version | Matches the live server: `v1.33.5+k3s1` |
 | k3s labels | `node-role.kubernetes.io/worker=true` (applied with `kubectl label` after join), `topology.kubernetes.io/zone=proxmox` |
 | k3s taint | None (only the standard cordon taint while cordoned) |
-| ServiceLB | Disabled via `svccontroller.k3s.cattle.io/enablelb=false` |
+| ServiceLB | Worker uses `svccontroller.k3s.cattle.io/enablelb=false`; `openmediavault` must use `svccontroller.k3s.cattle.io/enablelb=true` before join. Any `enablelb` label switches k3s ServiceLB to allow-list mode, so without a `true` node the `svclb-traefik` pod is removed and port 443 stops listening. |
 | Scheduling | Cordoned until the stage-3 migration gate is satisfied |
 | SSH access | Key-based, user `peter`; ECDSA P-384 user key in the gitignored `auto.tfvars` |
 | SSH key exchange | `mlkem768x25519-sha256` (RFC 10024 hybrid), OpenSSH 10.0 default |
@@ -264,7 +264,7 @@ k3s_node_ip: "10.9.20.15"
 k3s_token: "{{ lookup('env', 'K3S_TOKEN') | default('', true) }}"
 ```
 
-`ansible/playbooks/k3s-agent.yml` waits for cloud-init, verifies the reserved address, asserts that `sshd` offers `mlkem768x25519-sha256`, installs base packages, enables `qemu-guest-agent`, writes a root-only `/etc/rancher/k3s/config.yaml`, installs the pinned k3s agent, and enables `k3s-agent`. The config sets `topology.kubernetes.io/zone=proxmox` and `svccontroller.k3s.cattle.io/enablelb=false`; `node-role.kubernetes.io/worker=true` is applied with `kubectl label` after join because kubelet rejects `node-role.kubernetes.io/*` in `--node-labels`. The installer receives `K3S_TOKEN` in its environment with `no_log`, and config changes notify a `Restart k3s agent` handler. `[k3s_workers]` is wired in `ansible/hosts`; the pre-existing malformed `thesis` entry under `[debian:children]` was moved into its own `[thesis]` group so Ansible 2.19 parses the inventory.
+`ansible/playbooks/k3s-agent.yml` waits for cloud-init, verifies the reserved address, asserts that `sshd` offers `mlkem768x25519-sha256`, installs base packages, enables `qemu-guest-agent`, writes a root-only `/etc/rancher/k3s/config.yaml`, installs the pinned k3s agent, and enables `k3s-agent`. The config sets `topology.kubernetes.io/zone=proxmox` and `svccontroller.k3s.cattle.io/enablelb=false`; `node-role.kubernetes.io/worker=true` is applied with `kubectl label` after join because kubelet rejects `node-role.kubernetes.io/*` in `--node-labels`. Before joining a worker, `openmediavault` must have `svccontroller.k3s.cattle.io/enablelb=true` so ServiceLB stays in allow-list mode with OMV eligible and the worker excluded. The installer receives `K3S_TOKEN` in its environment with `no_log`, and config changes notify a `Restart k3s agent` handler. `[k3s_workers]` is wired in `ansible/hosts`; the pre-existing malformed `thesis` entry under `[debian:children]` was moved into its own `[thesis]` group so Ansible 2.19 parses the inventory.
 
 ## 6. Apply order
 
@@ -299,8 +299,9 @@ The UniFi unit reads `k3s_worker_1_mac` from the Proxmox state. The reservation 
 2. Set `k3s_worker_started = true` in the same file.
 3. Apply the Proxmox unit again.
 4. Verify SSH, `cloud-init status --wait`, passwordless sudo (`sudo -n true`), and that `ssh -vvv` negotiated `mlkem768x25519-sha256`. The `peter` user uses the Debian default-user template; if sudo is unavailable, switch the cloud-init username to `debian` or add a user-data snippet.
-5. Add `k3s-worker-1.mousses.xyz` to `[k3s_workers]` in `ansible/hosts`.
-6. Run the Ansible playbook with `K3S_TOKEN` set.
+5. Before joining, label `openmediavault` as eligible for ServiceLB: `sudo kubectl label node openmediavault svccontroller.k3s.cattle.io/enablelb=true --overwrite`. Any node carrying `svccontroller.k3s.cattle.io/enablelb` switches k3s ServiceLB into allow-list mode; without a node whose value is `true`, the `svclb-traefik` pod is removed and OMV port 443 stops listening.
+6. Add `k3s-worker-1.mousses.xyz` to `[k3s_workers]` in `ansible/hosts`.
+7. Run the Ansible playbook with `K3S_TOKEN` set.
 
 **Result (2026-12-17):** complete. The Proxmox apply updated only VM 115 (cloud-init user `peter` + P-384 key, `started`/`on_boot = true`). SSH, `cloud-init status --wait`, passwordless sudo, reserved address, and hybrid KEX were verified. Host keys were rotated to P-384, `ansible/hosts` was wired, and the join playbook ran with the node token supplied privately from `openmediavault`; `k3s-agent` and `qemu-guest-agent` are active and the installed k3s is `v1.33.5+k3s1`.
 
@@ -313,7 +314,7 @@ git pull --ff-only
 sudo python3 -B scripts/k3s/finalize-worker.py
 ```
 
-It waits for `k3s-worker-1` to become Ready, validates the joined k3s version and the agent-applied zone/ServiceLB labels and taints, cordons the node, applies `node-role.kubernetes.io/worker=true`, and verifies no ServiceLB or non-DaemonSet pods are running on it.
+It first ensures `openmediavault` has `svccontroller.k3s.cattle.io/enablelb=true`, then waits for `k3s-worker-1` to become Ready, validates the joined k3s version and the agent-applied zone/ServiceLB labels and taints, cordons the node, applies `node-role.kubernetes.io/worker=true`, and verifies no ServiceLB or non-DaemonSet pods are running on it.
 
 Manual checks remain available:
 
@@ -327,13 +328,15 @@ Expected: `Ready` and `SchedulingDisabled`, worker/zone labels present, no `svcl
 
 **Result (2026-12-17):** complete. `node-role.kubernetes.io/worker=true` was applied and `k3s-worker-1` was cordoned on `openmediavault`. A read-only check with the worker's kubelet credentials confirmed `Ready,SchedulingDisabled`, `unschedulable=true`, the worker/zone/enablelb labels, version `v1.33.5+k3s1`, the standard `node.kubernetes.io/unschedulable:NoSchedule` cordon taint, no `svclb-traefik-*` pod, and only `kube-prometheus-stack-prometheus-node-exporter` running on the node (0 restarts). The node stays cordoned until the NAS-backed volume migration gate.
 
+**Incident and fix (2026-12-18):** after the first join, k3s ServiceLB switched to allow-list mode because the worker had `svccontroller.k3s.cattle.io/enablelb=false` while `openmediavault` had no `enablelb=true` label. No node was eligible, the `svclb-traefik-*` pod was not scheduled, OMV port 443 refused connections, and ingress apps were unavailable. Labeling `openmediavault` with `svccontroller.k3s.cattle.io/enablelb=true` restored the `svclb-traefik-e08aa0a1-ftrqb` pod on OMV and ingress; the worker's `enablelb=false` keeps `svclb` off the worker. Phase 3 step 5 prevents the gap on future joins, and `scripts/k3s/finalize-worker.py` now enforces the server label.
+
 ## 7. Kubernetes repository changes
 
-No application or platform manifest is required to join the node. K3s registers it; the agent config applies `topology.kubernetes.io/zone=proxmox` and `svccontroller.k3s.cattle.io/enablelb=false`, and `kubectl label` applies `node-role.kubernetes.io/worker=true` after join.
+No application or platform manifest is required to join the node. K3s registers it; the agent config applies `topology.kubernetes.io/zone=proxmox` and `svccontroller.k3s.cattle.io/enablelb=false`, `openmediavault` must have `svccontroller.k3s.cattle.io/enablelb=true` before join, and `kubectl label` applies `node-role.kubernetes.io/worker=true` after join.
 
 Companion changes in the `kubernetes` repository:
 
-- `scripts/k3s/finalize-worker.py` (with `scripts/k3s/test_finalize_worker.py`) runs on `openmediavault` to label, cordon, and verify a joined worker.
+- `scripts/k3s/finalize-worker.py` (with `scripts/k3s/test_finalize_worker.py`) runs on `openmediavault` to enforce the server ServiceLB label, label, cordon, and verify a joined worker.
 - `hosts/k3s-worker-1/README.md` records the node identity, labels, ServiceLB state, cordon policy, storage rules, and verification commands. It notes that the host is managed by the [homelab repository](https://github.com/mousses-xyz/homelab).
 - `nas-backed-volume-migration-plan.md` records the approved exception: the node may be joined but remains cordoned until stage 3 is complete.
 - `nas-backed-volume-migration-working-context.md` records the current cordoned state.
@@ -416,7 +419,8 @@ Expected:
 - node `Ready`
 - `k3s-agent` running; k3s flannel and kube-proxy are embedded in the agent process
 - node-exporter running
-- `svclb-traefik-*` pod absent (ServiceLB disabled)
+- `svclb-traefik-*` pod absent from the worker (ServiceLB disabled there)
+- `openmediavault` has `svccontroller.k3s.cattle.io/enablelb=true` and the `svclb-traefik-*` pod runs on OMV only
 - no application workloads scheduled
 - node cordoned (`SchedulingDisabled`)
 
