@@ -1,6 +1,7 @@
 # Ordering of user-defined policies relative to UniFi's built-in policies.
 
-# Order the four user-defined Internal -> Internal policies before built-in rules.
+# Order the user-defined Internal -> Internal policies before built-in rules
+# (including the Isolated Networks block).
 resource "unifi_firewall_policy_ordering" "internal_internal" {
   site_id             = data.unifi_site.main.id
   source_zone_id      = data.unifi_firewall_zone.internal.id
@@ -11,6 +12,7 @@ resource "unifi_firewall_policy_ordering" "internal_internal" {
     unifi_firewall_policy.home_assistant_comms_2.id,
     unifi_firewall_policy.talk_to_claude.id,
     unifi_firewall_policy.claude_to_red_queen.id,
+    unifi_firewall_policy.gh_runner_ssh.id,
   ]
   after_system_defined_policy_ids = []
 }

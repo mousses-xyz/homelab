@@ -38,15 +38,21 @@ The unit currently manages:
 
 - 3 user-defined networks: `IoT`, `Guest`, `AI`
 - 4 WiFi broadcasts
-- 6 user-defined firewall policies and 2 orderings
-- 46 DNS policies (A/AAAA records for static-IPv4 and manually-defined names)
+- 7 user-defined firewall policies and 2 orderings
+- 47 DNS policies (A/AAAA records for static-IPv4 and manually-defined names)
 - 3 traffic matching lists
-- 19 DHCP reservations (MAC → fixed IP)
+- 20 DHCP reservations (MAC → fixed IP)
 
-The `k3s-worker-1` reservation consumes the MAC address exported by the
-`proxmox` unit. Apply the Proxmox unit first with the worker stopped; the
-UniFi unit reads the generated MAC from that output. Start the worker only
-after this unit has created the reservation.
+The `k3s-worker-1` and `gh-runner-1` reservations consume MAC addresses
+exported by the `proxmox` unit. Apply the Proxmox unit first with each VM
+stopped; the UniFi unit reads the generated MACs from that output. Because the
+provider's legacy DHCP reservation API only updates clients that already exist
+in the controller database, boot a new VM once on its VLAN until its MAC
+appears as a UniFi client, apply the reservation and DNS, then reboot the VM to
+acquire the fixed IP. `gh-runner-1` lives on the Guest VLAN (VLAN 3) at
+`10.9.18.16`; the `gh-runner-1 SSH` policy allows LAN clients to reach it on
+TCP 22 while the `Isolated Networks` policy continues to block Guest-initiated
+connections to the LAN.
 
 The default `LAN` network and all six built-in firewall zones are referenced
 through data sources instead of being managed. `LAN` is system-defined and the

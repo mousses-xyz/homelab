@@ -369,6 +369,7 @@ locals {
     canon-printer = "10.12.10.2"
     claude-1      = "10.7.27.6"
     k3s-worker-1  = "10.9.20.15"
+    gh-runner-1   = "10.9.18.16"
   }
 }
 

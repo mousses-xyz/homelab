@@ -9,6 +9,7 @@ dependency "proxmox" {
 
   mock_outputs = {
     k3s_worker_1_mac = "00:00:00:00:00:00"
+    gh_runner_1_mac  = "00:00:00:00:00:00"
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
 }
@@ -40,4 +41,5 @@ EOF
 
 inputs = {
   k3s_worker_1_mac = dependency.proxmox.outputs.k3s_worker_1_mac
+  gh_runner_1_mac  = dependency.proxmox.outputs.gh_runner_1_mac
 }
