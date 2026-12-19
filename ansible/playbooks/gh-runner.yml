@@ -79,6 +79,7 @@
         name:
           - build-essential
           - ca-certificates
+          - cargo
           - curl
           - docker-buildx
           - docker.io
@@ -93,11 +94,38 @@
           - python3-pip
           - python3-venv
           - qemu-guest-agent
+          - rustc
           - tar
           - unzip
           - xz-utils
         state: present
         update_cache: true
+
+    - name: Install pinned kubectl binary
+      ansible.builtin.get_url:
+        url: "{{ gh_runner_kubectl_url }}"
+        dest: /usr/local/bin/kubectl
+        owner: root
+        group: root
+        mode: "0755"
+        checksum: "sha256:{{ gh_runner_kubectl_sha256 }}"
+
+    - name: Ensure Docker CLI plugin directory exists
+      ansible.builtin.file:
+        path: /usr/local/lib/docker/cli-plugins
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install pinned Docker Buildx plugin
+      ansible.builtin.get_url:
+        url: "{{ gh_runner_buildx_url }}"
+        dest: /usr/local/lib/docker/cli-plugins/docker-buildx
+        owner: root
+        group: root
+        mode: "0755"
+        checksum: "sha256:{{ gh_runner_buildx_sha256 }}"
 
     - name: Ensure qemu-guest-agent and Docker are enabled and running
       ansible.builtin.systemd:

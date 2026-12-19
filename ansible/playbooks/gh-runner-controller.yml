@@ -27,8 +27,8 @@
           - gh_runner_controller_private_key_file | length > 0
           - gh_runner_controller_labels | length > 0
         fail_msg: >-
-          Set GH_RUNNER_APP_ID (or gh_runner_controller_app_id in
-          group_vars/proxmox_hosts.yml) and the other controller settings
+          Set gh_runner_controller_app_id in
+          group_vars/proxmox_hosts.yml and the other controller settings
           before deploying.
 
     - name: Check the GitHub App private key exists on the control node
@@ -69,7 +69,7 @@
         argv:
           - pvesh
           - get
-          - "/nodes/{{ inventory_hostname }}/qemu/{{ gh_runner_controller_vm_id }}/snapshot"
+          - "/nodes/{{ gh_runner_controller_node }}/qemu/{{ gh_runner_controller_vm_id }}/snapshot"
           - --output-format
           - json
       register: gh_runner_snapshots_raw

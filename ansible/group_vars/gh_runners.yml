@@ -5,3 +5,15 @@ gh_runner_ip: "10.9.18.16"
 gh_runner_version: "2.339.1"
 gh_runner_download_url: "https://github.com/actions/runner/releases/download/v2.339.1/actions-runner-linux-x64-2.339.1.tar.gz"
 gh_runner_sha256: "54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f"
+
+# Official kubectl release binary preinstalled in the clean snapshot. The
+# kubernetes workflow no longer needs azure/setup-kubectl.
+gh_runner_kubectl_version: "v1.34.1"
+gh_runner_kubectl_url: "https://dl.k8s.io/release/v1.34.1/bin/linux/amd64/kubectl"
+gh_runner_kubectl_sha256: "7721f265e18709862655affba5343e85e1980639395d5754473dafaadcaa69e3"
+
+# Pinned Docker Buildx CLI plugin (newer than Debian's 0.13.1 so the
+# docker-container builder can use the current GitHub Actions cache backend).
+gh_runner_buildx_version: "v0.39.1"
+gh_runner_buildx_url: "https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.linux-amd64"
+gh_runner_buildx_sha256: "903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4"

@@ -1,8 +1,8 @@
 # Ephemeral GitHub Actions Runner VM Plan: `gh-runner-1`
 
-**Status:** Phases 1–3 complete — VM 116 provisioned on Guest VLAN, Ansible finished, clean snapshot created; GitHub App creation and controller deployment pending<br>
+**Status:** Phases 1–4 complete — `gh-runner-1` is live on VM 116, the controller is active on `kitty`, live jobs passed on the self-hosted runner, and org rollout PRs are open<br>
 **Date:** 2026-12-18<br>
-**Updated:** 2026-12-18 — initial implementation and live provisioning<br>
+**Updated:** 2026-12-18 — GitHub App/controller deployed, runner tooling expanded, org rollout PRs opened<br>
 **Primary repo:** `homelab` (VM, network, automation)<br>
 **Working branch:** `feat/gh-runners` (based on `origin/develop` `f6b14c7`)
 
@@ -34,10 +34,11 @@ other changes a job installs. There is one runner registration at a time.
   cleans stale offline runner records, mints a JIT config, starts the VM from
   the `clean` snapshot, writes the JIT config into the guest over the QEMU
   guest agent, and waits for the runner to power the VM off after its job.
-- **GitHub App:** organization permission `Self-hosted runners: Read and
-  write` only. Its private key stays root-only on `kitty` and never enters the
-  VM. The VM receives only a single-use JIT config, which is deleted before the
-  job starts. There is no admin token, PAT, or App key inside the guest.
+- **GitHub App:** App ID `6294868` (`homelab-gh-runner`), organization
+  permission `Self-hosted runners: Read and write` only. Its private key stays
+  root-only on `kitty` and never enters the VM. The VM receives only a
+  single-use JIT config, which is deleted before the job starts. There is no
+  admin token, PAT, or App key inside the guest.
 - **Runner group:** `proxmox-ephemeral` (id `3`), `visibility=all`,
   `allows_public_repositories=true`, created specifically for this runner so
   public org repos can use it. The org self-hosted-runner policy is set to
@@ -59,7 +60,8 @@ other changes a job installs. There is one runner registration at a time.
 | SSH access | ECDSA P-384 key `~/.ssh/gh_runner`; user `peter`; single ECDSA P-384 host key; `mlkem768x25519-sha256` KEX |
 | Firewall | Existing `Isolated Networks` policy blocks Guest -> LAN; add one allow rule for LAN -> `10.9.18.16:22` with return traffic so Ansible/SSH administration works without allowing the runner to initiate to LAN |
 | Runner version | `2.339.1`, SHA-256 `54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f` |
-| GitHub credential | GitHub App, org permission `Self-hosted runners: Read and write` |
+| Runner tooling | `rustc`/`cargo` 1.85.1, `kubectl` v1.34.1, Docker Buildx v0.39.1, Docker 26.1.5 |
+| GitHub credential | GitHub App `homelab-gh-runner` (App ID `6294868`), org permission `Self-hosted runners: Read and write` |
 | Runner group | `proxmox-ephemeral`, id `3`, public repos allowed |
 | Base tooling | Git, Docker (`docker.io` + `docker-buildx`), build-essential, curl, jq, Python 3, unzip/tar/xz, ICU/Kerberos/OpenSSL libraries |
 | Controller host | `kitty` Proxmox host (root systemd service, direct `qm`/`pvesh` access) |
@@ -136,16 +138,17 @@ repositories.
 - `ansible/hosts` adds `[gh_runners]` (`gh-runner-1.mousses.xyz`, user `peter`,
   key `~/.ssh/gh_runner`) and `[proxmox_hosts]` (`kitty.mousses.xyz`, user
   `root`, key `~/.ssh/kitty`).
-- `ansible/group_vars/gh_runners.yml` pins the runner version/URL/SHA-256 and
-  reserved IP.
-- `ansible/group_vars/proxmox_hosts.yml` holds org, runner group id `3`, VM
-  `116`, snapshot `clean`, labels, paths, and timing values. The GitHub App ID
-  is read from `GH_RUNNER_APP_ID` until the App exists and the value is filled
-  in.
+- `ansible/group_vars/gh_runners.yml` pins the runner version/URL/SHA-256,
+  kubectl v1.34.1, Docker Buildx v0.39.1, and the reserved IP.
+- `ansible/group_vars/proxmox_hosts.yml` holds org, GitHub App ID `6294868`,
+  runner group id `3`, VM `116`, snapshot `clean`, labels, paths, and timing
+  values.
 - `ansible/playbooks/gh-runner.yml` waits for cloud-init, verifies the reserved
   address and hybrid KEX, ensures only a P-384 ECDSA host key exists, installs
-  prerequisites and Docker, creates the locked `runner` user with the `docker`
-  group, installs the pinned runner with SHA-256 verification, and installs
+  prerequisites (including `rustc`/`cargo`) and Docker, installs pinned
+  `kubectl` v1.34.1 and Docker Buildx v0.39.1 with SHA-256 verification,
+  creates the locked `runner` user with the `docker` group, installs the pinned
+  runner with SHA-256 verification, and installs
   `/usr/local/sbin/gh-runner-start`, `/usr/local/sbin/gh-runner-run`, and the
   disabled `gh-runner.service`.
 - `scripts/gh-runner/controller.py` is the host controller; it reads
@@ -228,31 +231,53 @@ invalid JIT config with `pvesh create .../agent/exec --command
 service failed and `ExecStopPost` powered the VM off. The clean snapshot was
 then rolled back again and the VM left stopped.
 
-### Phase 4 — GitHub App and controller (pending user action)
+### Phase 4 — GitHub App, controller, and runner tooling (complete)
 
-The remaining steps require creating a GitHub App in the org UI (the API only
-supports creating Apps through the browser manifest flow):
+The GitHub App `homelab-gh-runner` was created (App ID `6294868`) with the
+organization permission `Self-hosted runners: Read and write` and installed on
+`mousses-xyz`. Its private key was stored at
+`~/.config/gh-runner/github-app.pem` (mode `0600`) on the Mac and installed as
+root-only `/etc/gh-runner-controller/github-app.pem` on `kitty`.
 
-1. Open <https://github.com/organizations/mousses-xyz/settings/apps/new>.
-2. Name it e.g. `homelab-gh-runner`; homepage `https://github.com/mousses-xyz/homelab`.
-3. Webhook: **inactive/unchecked** (not needed).
-4. Organization permissions: **Self-hosted runners: Read and write**. No
-   repository permissions are required (Metadata read-only is automatic).
-5. Create the App, note its **App ID**, then **Generate a private key**.
-6. Save the downloaded key locally as
-   `~/.config/gh-runner/github-app.pem` with mode `0600`.
-7. Install the App on the `mousses-xyz` organization (repository access does
-   not matter because the App only has the org runner permission).
-
-Then run from `ansible/` with the App ID set (or replace the env lookup in
-`group_vars/proxmox_hosts.yml` with the literal App ID):
+Controller deployment:
 
 ```bash
-GH_RUNNER_APP_ID=<app-id> /tmp/ansible-venv/bin/ansible-playbook -i hosts playbooks/gh-runner-controller.yml
+cd ansible
+/tmp/ansible-venv/bin/ansible-playbook -i hosts playbooks/gh-runner-controller.yml
 ```
 
-The playbook creates the `clean` snapshot if missing, installs the App key and
-controller, and starts `gh-runner-controller.service` on kitty.
+The playbook now uses the literal App ID `6294868` from
+`group_vars/proxmox_hosts.yml`, fixed the Proxmox node path in the snapshot
+lookup (`gh_runner_controller_node`), created the `clean` snapshot if missing,
+and started `gh-runner-controller.service` on kitty. The controller booted VM
+116, minted JIT runner `gh-runner-1-20261219T062937Z`, and left one online idle
+runner registered.
+
+Runner snapshot updates completed after the initial provisioning:
+
+- Installed `rustc`/`cargo` 1.85.1 and official `kubectl` v1.34.1 (SHA-256
+  `7721f265...`) in the base snapshot for `kubernetes`.
+- Installed Docker Buildx v0.39.1 (SHA-256 `90309081...`) at
+  `/usr/local/lib/docker/cli-plugins/docker-buildx`. The Debian 0.13.1 buildx
+  plugin failed exporting `type=gha` cache against the current GitHub Actions
+  cache backend with an HTTP 400 HTML response; v0.39.1 fixed it and the
+  Text2Shop container-image PR passed.
+- Recreated the `clean` snapshot after each tooling change and verified the
+  controller re-registered a fresh runner.
+
+Live validation against the self-hosted runner:
+
+- `3js-exploration` CI on PR #1: pass (17s).
+- `Text2Shop` container-image on PR #4: pass after Buildx update (31s).
+- `demo-repository` Auto Assign on PR #2: pass (6s).
+- `demo-repository` Proof HTML on PR #2: pass after valid HTML/favicon fix.
+- `kubernetes` workflow dispatched on branch `ci/use-self-hosted-runner` ran on
+  `gh-runner-1-*` through checkout, `kubectl kustomize`, and `cargo`; it
+  failed only at the existing network-policy validator findings on `develop`
+  (`minecraft-agent`, `n8n`, `pds` shared DNS/ingress-security references),
+  not at runner setup.
+- The controller repeatedly rolled back `clean`, booted a fresh VM, ran one
+  job, and re-registered a new runner; idle state is one online runner.
 
 ## 7. Controller cycle
 
@@ -278,8 +303,45 @@ controller, and starts `gh-runner-controller.service` on kitty.
   `{"enabled_repositories":"all"}`.
 - Created runner group `proxmox-ephemeral` (id `3`): `visibility=all`,
   `allows_public_repositories=true`, `restricted_to_workflows=false`.
-- No workflow approval or action allow-list settings were weakened; all eight
-  repos already have fork-PR approval set to `all_external_contributors`.
+- All eight repos already have fork-PR approval set to
+  `all_external_contributors`; this was not changed.
+- Added exact Docker action patterns to the org `selected-actions` allowlist
+  while keeping `github_owned_allowed=true` and `verified_allowed=false`:
+  `docker/login-action@v3`, `docker/setup-buildx-action@v3`,
+  `docker/metadata-action@v5`, `docker/build-push-action@v6`.
+- Migrated the three legacy Pages repositories (`willowbrook`,
+  `website-root`, `peter`) from `build_type=legacy` to `build_type=workflow`
+  via `PUT /repos/.../pages`; CNAMEs and HTTPS enforcement were preserved.
+
+### Rollout PRs (all open to each repo's default branch)
+
+- `kubernetes#15` (`develop`): self-hosted labels; removed
+  `azure/setup-kubectl` since kubectl v1.34.1 is preinstalled.
+- `3js-exploration#1` (`develop`): self-hosted labels in `ci.yml` and
+  `deploy.yml`.
+- `Text2Shop#4` (`develop`): self-hosted labels in `container-image.yml` and
+  `github-pages.yml`.
+- `demo-repository#2` (`develop`): self-hosted labels, `actions/github-script`
+  replaces `pozil/auto-assign-issue`, direct `docker run` replaces the
+  `anishathalye/proof-html` action wrapper, and `index.html` gets a valid HTML
+  shell + favicon so validation passes.
+- `willowbrook#1` (`main`), `website-root#1` (`develop`), `peter#1` (`develop`):
+  new `.github/workflows/pages.yml` using self-hosted labels and the GitHub
+  Pages actions (`actions/configure-pages`, `actions/upload-pages-artifact`,
+  `actions/deploy-pages`). The repo Pages build types are already switched to
+  `workflow`, so merging each PR replaces the legacy GitHub-hosted Pages build.
+
+`homelab`, `farm-to-table`, and `inference` have no workflows and need no PR;
+they are already allowed by the runner group and will use the runner when a
+workflow specifies `runs-on: [self-hosted, linux, x64, proxmox]`.
+
+### Replaced third-party actions and trusted alternatives
+
+| Existing action | Implemented replacement | Other trusted alternatives |
+|---|---|---|
+| `azure/setup-kubectl` | Preinstall official `kubectl` v1.34.1 from `dl.k8s.io` with SHA-256 verification in the runner snapshot (no action) | Official Kubernetes container image `registry.k8s.io/kubectl:v1.34.1` via `docker run`; Debian `kubernetes-client` package (1.32.3, distro-signed) |
+| `pozil/auto-assign-issue` | GitHub-owned `actions/github-script@v7` calling `issues.addAssignees` | Direct GitHub REST call in a shell step with `curl`/`gh api` and `GITHUB_TOKEN`; `octokit/request-action` (official Octokit action, would require allowlisting) |
+| `anishathalye/proof-html` | Direct `docker run` of the same pinned `anishathalye/proof-html:2.2.5` image (no action wrapper) | W3C Nu HTML Checker `validator/validator` + `lycheeverse/lychee` for links; `gjtorikian/html-proofer` (official gem used by proof-html) + Nu checker |
 
 ## 9. Verification
 

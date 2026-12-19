@@ -1,8 +1,8 @@
 # Host-side controller settings for the ephemeral gh-runner-1 VM on kitty.
 gh_runner_controller_org: "mousses-xyz"
-# Replace with the GitHub App ID after creating the App (not a secret). The
-# lookup fallback lets the playbook run before the value is committed.
-gh_runner_controller_app_id: "{{ lookup('env', 'GH_RUNNER_APP_ID') | default('', true) }}"
+# GitHub App ID for homelab-gh-runner (not a secret; private key stays local
+# and root-only on kitty).
+gh_runner_controller_app_id: 6294868
 gh_runner_controller_runner_group_id: 3
 gh_runner_controller_node: "kitty"
 gh_runner_controller_vm_id: 116
