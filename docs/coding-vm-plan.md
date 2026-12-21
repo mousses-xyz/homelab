@@ -24,7 +24,7 @@ The `clean` snapshot is taken only after all baseline configuration is baked in:
   background service
 - `jarvis` as a real `mousses-xyz` org member with write access, plus a
   write-only GitHub App installed on `mousses-xyz` as the VM's git/`gh`
-  machine identity (git author configured for `jarvis`)
+  machine identity (commits authored by the App's `<app-slug>[bot]` identity)
 
 Every reset restores that complete configured state. Uncommitted work, cloned
 repos, OpenCode chats/database changes, installed packages, containers, and
@@ -130,10 +130,10 @@ verified inside the VM (all owned by `jarvis` with restrictive permissions):
    phone app needs to re-pair, while the stable password/route keeps existing
    paired sessions valid.
 3. **`jarvis` GitHub user and GitHub App identity:** see section 4.1. The VM
-   uses the GitHub App for git/`gh` auth; the real `jarvis` GitHub user is an
-   org member with write access for human/UI identity. Git author is configured
-   for `jarvis`; the App installation is named so bot activity is clearly
-   identifiable (e.g. `jarvis-coding[bot]`).
+   uses the GitHub App for git/`gh` auth and configures git author/committer to
+   the App's bot identity (`<app-slug>[bot]` and
+   `<bot-user-id>+<app-slug>[bot]@users.noreply.github.com`); the real `jarvis`
+   GitHub user is an org member with write access for human/UI identity.
 4. **Verification:** run a minimal OpenCode/OpenRouter request as `jarvis`,
    confirm `opencode service status` and remote pairing works from a phone or
    API check, confirm the App credential helper obtains a valid token,
@@ -195,15 +195,31 @@ still permits direct pushes/merges, so add rulesets there if PR-only is wanted.
   provides git auth. `jarvis` remains the real org member with Write access
   (and can log in to GitHub UI separately).
 
-**Attribution:** PRs and API actions performed by the App appear as
-`jarvis-coding[bot]` (or chosen slug). Git commits can show `jarvis` as commit
-author by setting `git config user.name` and `user.email` to the `jarvis`
-GitHub account's verified/noreply email, while the App is the pushing actor.
-If PRs themselves must be authored by the `jarvis` user rather than the bot,
-the VM would need `jarvis` user credentials (SSH key/PAT) instead of or in
-addition to the App; that reintroduces a user secret into the VM. Recommended:
-use the App as the machine identity and accept bot-authored PRs, with `jarvis`
-as the org member and commit author.
+**Attribution (App-authored commits):** yes — commits can be attributed to the
+App's bot user. The bot login is `<app-slug>[bot]` (e.g. `jarvis-coding[bot]`).
+Look up the **bot user ID** (not the App ID, which is a different number) with
+`gh api '/users/<app-slug>[bot]' --jq .id`, then configure:
+
+```ini
+[user]
+    name = <app-slug>[bot]
+    email = <bot-user-id>+<app-slug>[bot]@users.noreply.github.com
+```
+
+This makes both the Git author and committer show the App's bot name/avatar in
+GitHub, matching the App that pushes branches and opens PRs. The email format
+is GitHub's App-bot noreply convention; the prefix must be the bot user's ID.
+The VM's git config is part of the clean snapshot (the ID/slug are not secret),
+while the App key stays on `kitty`. If human co-authorship is wanted, add a
+`Co-authored-by: jarvis <...>` trailer to commit messages. Commits made with
+the git CLI are normal unsigned commits; if GitHub-verified/signed commits are
+required, the agent should create commits through GitHub's API (`createCommitOnBranch`
+/ Git Data API) using the App token, which GitHub signs as the App.
+
+PRs and API actions also appear as `<app-slug>[bot]`; the App cannot approve its
+own PR, so the owner reviews/approves/merges. The real `jarvis` user remains
+the org member with write access; its personal GitHub credentials are not
+needed in the VM.
 
 ### Snapshot secret tradeoff
 
@@ -280,9 +296,10 @@ Rollback without the controller is also possible from `kitty`:
 - `ansible/playbooks/coding-vm.yml`: base provisioning playbook.
 - `ansible/playbooks/coding-vm-finalize.yml` (or a separate finalize stage):
   copies/imports OpenCode + OpenRouter config, configures phone/remote pairing,
-  installs `jarvis` git author and GitHub App guest credential helpers / `gh`
-  wrappers from local untracked config, verifies everything, and prepares for
-  snapshotting.
+  installs GitHub App guest credential helpers / `gh` wrappers and configures
+  git author/committer to the App bot identity (`<slug>[bot]` +
+  `<bot-user-id>+<slug>[bot]@users.noreply.github.com`) from local untracked
+  config, verifies everything, and prepares for snapshotting.
 - `ansible/playbooks/coding-vm-controller.yml`: deploy controller script,
   config, wrapper, snapshot check/creation (snapshot creation only after
   finalize is verified), and the `coding-vm-auth` host service/config on
@@ -335,12 +352,14 @@ GitHub account details) stay in untracked local files under
      `opencode pair --remote --yes`, enable/start the `jarvis` OpenCode
      systemd user service with linger, and verify remote pairing/reconnection
      works from a phone (or via pairing link/API check).
-   - Configure `jarvis` git author name/email and the guest GitHub App
-     credential helpers/`gh` wrappers; deploy the host App-key config and
-     `coding-vm-auth` service on `kitty`; verify `coding-vm start` injects a
-     token, `gh auth status` succeeds, `gh repo list mousses-xyz` works, and a
-     private repo clone + feature-branch push/PR test works without bypassing
-     rulesets.
+   - Resolve the App's bot user ID via `/users/<slug>[bot]`, configure git
+     author/committer for `<slug>[bot]`
+     `<bot-user-id>+<slug>[bot]@users.noreply.github.com`, install the guest
+     GitHub App credential helpers/`gh` wrappers; deploy the host App-key config
+     and `coding-vm-auth` service on `kitty`; verify `coding-vm start` injects
+     a token, `gh auth status` succeeds, `gh repo list mousses-xyz` works, and
+     a private repo clone + feature-branch push/PR test works without bypassing
+     rulesets (check the commit shows the App bot as author).
    - Re-run verification, then power off cleanly.
 8. **Create the `clean` snapshot** only after all step 7 checks pass:
    `qm snapshot 117 clean --description "..."`; deploy controller via
@@ -371,8 +390,9 @@ the new OpenTofu/UniFi resources if retiring the VM.
 1. Confirm VM name `coding-1` vs `jarvis-1`, IP `10.9.18.17`, and size
    6 vCPU / 12 GiB / 96 GiB (or runner-sized 4/8/64).
 2. Confirm `jarvis` should have passwordless sudo (or Docker group only).
-3. GitHub identity details: confirm the `jarvis` GitHub handle and verified
-   noreply email for commit attribution; App name/slug (e.g. `jarvis-coding`);
+3. GitHub identity details: confirm the `jarvis` GitHub handle for org
+   membership (commits will be authored by the App bot, with optional
+   `Co-authored-by: jarvis` trailers); App name/slug (e.g. `jarvis-coding`);
    whether the App gets `Workflows: Read and write` and optional
    `Issues`/`Actions` read; confirm host-held App key/token injection
    (recommended) vs baking the App private key into `clean`.
