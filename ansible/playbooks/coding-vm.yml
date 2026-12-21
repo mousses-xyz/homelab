@@ -248,24 +248,38 @@
 
     - name: Verify toolchain versions
       ansible.builtin.command:
-        argv:
-          - "{{ item }}"
-          - "--version"
+        argv: "{{ item }}"
       loop:
-        - /usr/local/bin/kubectl
-        - /usr/local/bin/docker-buildx
-        - /usr/local/bin/node
-        - /usr/local/bin/npm
-        - /usr/local/bin/tsc
-        - /usr/local/bin/vite
-        - /usr/local/bin/create-vite
-        - /usr/local/lib/coding-vm/gh
-        - /usr/local/bin/opencode
+        - ["/usr/local/bin/kubectl", "version", "--client"]
+        - ["/usr/local/lib/docker/cli-plugins/docker-buildx", "version"]
+        - ["/usr/local/bin/node", "--version"]
+        - ["/usr/local/bin/npm", "--version"]
+        - ["/usr/local/bin/tsc", "--version"]
+        - ["/usr/local/bin/vite", "--version"]
+        - ["/usr/local/lib/coding-vm/gh", "--version"]
+        - ["/usr/local/bin/opencode", "--version"]
+        - ["rustc", "--version"]
       changed_when: false
 
-    - name: Verify Rust compiler is installed
-      ansible.builtin.command: rustc --version
+    - name: Verify pinned TypeScript/React/Vite package versions
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/node
+          - -e
+          - process.stdout.write(require(process.argv[1]).version)
+          - "/usr/local/lib/node_modules/{{ item.name }}/package.json"
+      loop:
+        - { name: typescript, version: "7.1.2" }
+        - { name: vite, version: "8.4.4" }
+        - { name: create-vite, version: "9.4.1" }
+        - { name: "@vitejs/plugin-react", version: "6.3.1" }
+        - { name: react, version: "19.3.1" }
+        - { name: react-dom, version: "19.3.1" }
+      register: coding_vm_npm_versions
       changed_when: false
+      failed_when: >-
+        coding_vm_npm_versions.rc != 0 or
+        coding_vm_npm_versions.stdout != item.version
 
     - name: Clean apt and npm caches before finalization
       ansible.builtin.shell:
