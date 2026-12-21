@@ -13,6 +13,7 @@ resource "unifi_firewall_policy_ordering" "internal_internal" {
     unifi_firewall_policy.talk_to_claude.id,
     unifi_firewall_policy.claude_to_red_queen.id,
     unifi_firewall_policy.gh_runner_ssh.id,
+    unifi_firewall_policy.coding_vm_ssh.id,
   ]
   after_system_defined_policy_ids = []
 }

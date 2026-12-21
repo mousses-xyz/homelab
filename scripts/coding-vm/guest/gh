@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+
+# Wrap the real GitHub CLI and expose the host-injected App installation token
+# through GH_TOKEN. The token is never stored in ~/.config/gh/hosts.yml.
+real_gh="${CODING_VM_REAL_GH:-/usr/local/lib/coding-vm/gh}"
+case "${1:-}" in
+  --version|-v|version|--help|-h|help)
+    exec "$real_gh" "$@"
+    ;;
+esac
+
+if [[ -z "${GH_TOKEN:-}" && -z "${GITHUB_TOKEN:-}" ]]; then
+  token_helper="${CODING_VM_TOKEN_HELPER:-/usr/local/bin/coding-vm-token}"
+  GH_TOKEN="$("$token_helper")" || exit 1
+  export GH_TOKEN
+fi
+
+exec "$real_gh" "$@"

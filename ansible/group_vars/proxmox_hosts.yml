@@ -24,3 +24,18 @@ gh_runner_controller_poll_interval_seconds: 5
 gh_runner_controller_agent_timeout_seconds: 120
 gh_runner_controller_min_cycle_seconds: 15
 gh_runner_controller_error_backoff_seconds: 30
+
+# Host-side lifecycle/auth settings for coding-1 on kitty.
+coding_vm_controller_org: "mousses-xyz"
+coding_vm_controller_node: "kitty"
+coding_vm_controller_vm_id: 117
+coding_vm_controller_snapshot: "clean"
+coding_vm_controller_app_metadata_file: "/Users/petermousses/.config/coding-vm/app.json"
+coding_vm_controller_private_key_file: "/Users/petermousses/.config/coding-vm/github-app.pem"
+coding_vm_controller_private_key_path: "/etc/coding-vm/github-app.pem"
+coding_vm_controller_guest_token_path: "/run/peter/github-token"
+coding_vm_controller_guest_inject_command: "/usr/local/sbin/coding-vm-inject-token"
+coding_vm_controller_refresh_interval_seconds: 2700
+coding_vm_controller_poll_interval_seconds: 15
+coding_vm_controller_agent_timeout_seconds: 120
+coding_vm_controller_shutdown_timeout_seconds: 60

@@ -1,0 +1,475 @@
+---
+# Finalizes coding-1 before the clean snapshot: imports the OpenRouter
+# credential into OpenCode, configures the stable OpenCode service password and
+# remote phone pairing route, installs the GitHub App guest credential helpers,
+# configures App-bot git authorship, and starts the peter OpenCode user service.
+#
+# Local untracked inputs required on the control node under ~/.config/coding-vm/:
+#   app.json                    {app_id, slug, bot_user_id}
+#   openrouter-auth.json        output of `opencode auth export openrouter`
+#   opencode-service-password   stable OpenCode service password
+#   cli.json                    optional OpenCode CLI preferences
+#
+# Run from the ansible/ directory:
+#   /tmp/ansible-venv/bin/ansible-playbook -i hosts playbooks/coding-vm-finalize.yml
+- name: Finalize coding-1 OpenCode, phone remote, and GitHub App guest setup
+  hosts: coding_vms
+  become: true
+  gather_facts: true
+
+  vars:
+    coding_vm_opencode_config_path: "{{ coding_vm_user_home }}/.config/opencode/opencode.jsonc"
+    coding_vm_opencode_service_json: "{{ coding_vm_user_home }}/.config/opencode/service.json"
+    coding_vm_staging_dir: "{{ coding_vm_user_home }}/.config/coding-vm"
+    coding_vm_runtime_dir: "/run/user/{{ coding_vm_uid }}"
+
+  tasks:
+    - name: Require finalization settings
+      ansible.builtin.assert:
+        that:
+          - coding_vm_opencode_model | length > 0
+          - coding_vm_opencode_service_port | int > 0
+          - coding_vm_openrouter_auth_file | length > 0
+          - coding_vm_opencode_password_file | length > 0
+          - coding_vm_app_metadata_file | length > 0
+        quiet: true
+
+    - name: Check local finalization input files exist
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      delegate_to: localhost
+      become: false
+      loop:
+        - "{{ coding_vm_app_metadata_file }}"
+        - "{{ coding_vm_openrouter_auth_file }}"
+        - "{{ coding_vm_opencode_password_file }}"
+        - "{{ coding_vm_opencode_cli_file }}"
+      register: coding_vm_local_inputs
+
+    - name: Require the local finalization input files
+      ansible.builtin.assert:
+        that:
+          - >-
+            coding_vm_local_inputs.results
+            | selectattr('item', 'equalto', coding_vm_app_metadata_file)
+            | map(attribute='stat.exists') | first | bool
+          - >-
+            coding_vm_local_inputs.results
+            | selectattr('item', 'equalto', coding_vm_openrouter_auth_file)
+            | map(attribute='stat.exists') | first | bool
+          - >-
+            coding_vm_local_inputs.results
+            | selectattr('item', 'equalto', coding_vm_opencode_password_file)
+            | map(attribute='stat.exists') | first | bool
+        fail_msg: >-
+          Create the local untracked files under ~/.config/coding-vm/ (app.json,
+          openrouter-auth.json, opencode-service-password) before finalizing.
+
+    - name: Read local GitHub App metadata
+      ansible.builtin.slurp:
+        src: "{{ coding_vm_app_metadata_file }}"
+      delegate_to: localhost
+      become: false
+      register: coding_vm_app_metadata_raw
+
+    - name: Parse GitHub App metadata
+      ansible.builtin.set_fact:
+        coding_vm_app_metadata: "{{ coding_vm_app_metadata_raw.content | b64decode | from_json }}"
+
+    - name: Require GitHub App metadata fields
+      ansible.builtin.assert:
+        that:
+          - coding_vm_app_metadata.app_id | int > 0
+          - coding_vm_app_metadata.slug | default('') | length > 0
+          - coding_vm_app_metadata.bot_user_id | int > 0
+        fail_msg: >-
+          app.json must contain positive integer app_id and bot_user_id plus
+          the App slug (for example {"app_id":123,"slug":"jarvis-coding","bot_user_id":456}).
+
+    - name: Check local OpenCode CLI preferences file
+      ansible.builtin.stat:
+        path: "{{ coding_vm_opencode_cli_file }}"
+      delegate_to: localhost
+      become: false
+      register: coding_vm_cli_stat
+
+    - name: Read peter UID
+      ansible.builtin.command:
+        argv:
+          - id
+          - -u
+          - "{{ coding_vm_user }}"
+      register: coding_vm_uid_raw
+      changed_when: false
+
+    - name: Record peter UID
+      ansible.builtin.set_fact:
+        coding_vm_uid: "{{ coding_vm_uid_raw.stdout | int }}"
+
+    - name: Ensure coding-vm helper directories exist
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - path: /usr/local/lib/coding-vm
+          owner: root
+          mode: "0755"
+        - path: "{{ coding_vm_user_home }}/.config/opencode"
+          owner: "{{ coding_vm_user }}"
+          mode: "0755"
+        - path: "{{ coding_vm_user_home }}/.config/systemd/user"
+          owner: "{{ coding_vm_user }}"
+          mode: "0755"
+        - path: "{{ coding_vm_staging_dir }}"
+          owner: "{{ coding_vm_user }}"
+          mode: "0700"
+
+    - name: Check existing /usr/local/bin/gh path
+      ansible.builtin.stat:
+        path: /usr/local/bin/gh
+      register: coding_vm_gh_path
+
+    - name: Remove base-playbook gh symlink before installing wrapper
+      ansible.builtin.file:
+        path: /usr/local/bin/gh
+        state: absent
+      when: coding_vm_gh_path.stat.islnk | default(false)
+
+    - name: Install guest GitHub App token and credential helpers
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../scripts/coding-vm/guest/{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - src: coding-vm-token
+          dest: /usr/local/bin/coding-vm-token
+        - src: git-credential-github-app
+          dest: /usr/local/bin/git-credential-github-app
+        - src: coding-vm-inject-token
+          dest: /usr/local/sbin/coding-vm-inject-token
+        - src: gh
+          dest: /usr/local/bin/gh
+
+    - name: Validate guest helper shell syntax
+      ansible.builtin.command:
+        argv:
+          - bash
+          - -n
+          - "{{ item }}"
+      loop:
+        - /usr/local/bin/coding-vm-token
+        - /usr/local/bin/git-credential-github-app
+        - /usr/local/sbin/coding-vm-inject-token
+        - /usr/local/bin/gh
+      changed_when: false
+
+    - name: Enable systemd linger for peter
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          if [ "$(loginctl show-user {{ coding_vm_user }} -p Linger --value 2>/dev/null || true)" != "yes" ]; then
+            loginctl enable-linger {{ coding_vm_user }}
+            echo enabled
+          fi
+        executable: /bin/bash
+      register: coding_vm_linger
+      changed_when: "'enabled' in coding_vm_linger.stdout"
+
+    - name: Ensure peter user systemd manager is running
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          if ! systemctl is-active --quiet user@{{ coding_vm_uid }}.service; then
+            systemctl start user@{{ coding_vm_uid }}.service
+            echo started
+          fi
+        executable: /bin/bash
+      register: coding_vm_user_manager
+      changed_when: "'started' in coding_vm_user_manager.stdout"
+
+    - name: Stop any running OpenCode service before reconfiguring
+      ansible.builtin.shell:
+        cmd: |
+          set -uo pipefail
+          runuser -u {{ coding_vm_user }} -- env XDG_RUNTIME_DIR={{ coding_vm_runtime_dir }} systemctl --user stop opencode.service >/dev/null 2>&1 || true
+          runuser -u {{ coding_vm_user }} -- env HOME={{ coding_vm_user_home }} XDG_CONFIG_HOME={{ coding_vm_user_home }}/.config XDG_DATA_HOME={{ coding_vm_user_home }}/.local/share XDG_STATE_HOME={{ coding_vm_user_home }}/.local/state XDG_CACHE_HOME={{ coding_vm_user_home }}/.cache /usr/local/bin/opencode service stop >/dev/null 2>&1 || true
+          exit 0
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Write OpenCode configuration
+      ansible.builtin.copy:
+        dest: "{{ coding_vm_opencode_config_path }}"
+        owner: "{{ coding_vm_user }}"
+        group: "{{ coding_vm_user }}"
+        mode: "0644"
+        content: |
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "model": "{{ coding_vm_opencode_model }}"
+          }
+
+    - name: Install local OpenCode CLI preferences when provided
+      ansible.builtin.copy:
+        src: "{{ coding_vm_opencode_cli_file }}"
+        dest: "{{ coding_vm_user_home }}/.config/opencode/cli.json"
+        owner: "{{ coding_vm_user }}"
+        group: "{{ coding_vm_user }}"
+        mode: "0644"
+      when: coding_vm_cli_stat.stat.exists | bool
+
+    - name: Install OpenCode systemd user unit
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../scripts/coding-vm/guest/opencode.service"
+        dest: "{{ coding_vm_user_home }}/.config/systemd/user/opencode.service"
+        owner: "{{ coding_vm_user }}"
+        group: "{{ coding_vm_user }}"
+        mode: "0644"
+
+    - name: Stage OpenRouter credential for import
+      ansible.builtin.copy:
+        src: "{{ coding_vm_openrouter_auth_file }}"
+        dest: "{{ coding_vm_staging_dir }}/openrouter-auth.json"
+        owner: "{{ coding_vm_user }}"
+        group: "{{ coding_vm_user }}"
+        mode: "0600"
+      no_log: true
+
+    - name: Import OpenRouter credential into OpenCode
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/opencode
+          - auth
+          - import
+          - --standalone
+          - "{{ coding_vm_staging_dir }}/openrouter-auth.json"
+      become_user: "{{ coding_vm_user }}"
+      environment: "{{ coding_vm_user_env }}"
+      changed_when: true
+      no_log: true
+
+    - name: Remove staged OpenRouter credential
+      ansible.builtin.file:
+        path: "{{ coding_vm_staging_dir }}/openrouter-auth.json"
+        state: absent
+
+    - name: Verify OpenCode has the OpenRouter credential
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/opencode
+          - auth
+          - list
+          - --standalone
+      become_user: "{{ coding_vm_user }}"
+      environment: "{{ coding_vm_user_env }}"
+      register: coding_vm_auth_list
+      changed_when: false
+      failed_when: >-
+        coding_vm_auth_list.rc != 0 or
+        'OpenRouter' not in coding_vm_auth_list.stdout
+
+    - name: Configure stable OpenCode service port
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/opencode
+          - service
+          - set
+          - port
+          - "{{ coding_vm_opencode_service_port | string }}"
+      become_user: "{{ coding_vm_user }}"
+      environment: "{{ coding_vm_user_env }}"
+      register: coding_vm_opencode_port
+      changed_when: "'http://' in coding_vm_opencode_port.stdout"
+
+    - name: Stage OpenCode service password
+      ansible.builtin.copy:
+        src: "{{ coding_vm_opencode_password_file }}"
+        dest: "{{ coding_vm_staging_dir }}/opencode-service-password"
+        owner: "{{ coding_vm_user }}"
+        group: "{{ coding_vm_user }}"
+        mode: "0600"
+      no_log: true
+
+    - name: Set stable OpenCode service password
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          /usr/local/bin/opencode service set password "$(cat {{ coding_vm_staging_dir }}/opencode-service-password)" >/dev/null
+        executable: /bin/bash
+      become_user: "{{ coding_vm_user }}"
+      environment: "{{ coding_vm_user_env }}"
+      changed_when: true
+      no_log: true
+
+    - name: Remove staged OpenCode service password
+      ansible.builtin.file:
+        path: "{{ coding_vm_staging_dir }}/opencode-service-password"
+        state: absent
+
+    - name: Check OpenCode service configuration
+      ansible.builtin.stat:
+        path: "{{ coding_vm_opencode_service_json }}"
+      register: coding_vm_service_json_stat
+
+    - name: Read OpenCode service configuration
+      ansible.builtin.slurp:
+        src: "{{ coding_vm_opencode_service_json }}"
+      register: coding_vm_service_json_raw
+      when: coding_vm_service_json_stat.stat.exists | bool
+
+    - name: Parse OpenCode service configuration
+      ansible.builtin.set_fact:
+        coding_vm_service_config: >-
+          {{ ((coding_vm_service_json_raw.content | default('e30=')) | b64decode) | from_json }}
+
+    - name: Enable OpenCode remote pairing route if not already configured
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          timeout 180 /usr/local/bin/opencode pair --remote --yes >/dev/null
+        executable: /bin/bash
+      become_user: "{{ coding_vm_user }}"
+      environment: "{{ coding_vm_user_env }}"
+      when: >-
+        (coding_vm_service_config.get('remote', {}).get('route', '') | length == 0) or
+        not (coding_vm_service_config.get('remoteAccepted', false) | bool)
+      changed_when: true
+      no_log: true
+
+    - name: Stop transient OpenCode service started by pairing
+      ansible.builtin.shell:
+        cmd: |
+          set -uo pipefail
+          runuser -u {{ coding_vm_user }} -- env HOME={{ coding_vm_user_home }} XDG_CONFIG_HOME={{ coding_vm_user_home }}/.config XDG_DATA_HOME={{ coding_vm_user_home }}/.local/share XDG_STATE_HOME={{ coding_vm_user_home }}/.local/state XDG_CACHE_HOME={{ coding_vm_user_home }}/.cache /usr/local/bin/opencode service stop >/dev/null 2>&1 || true
+          exit 0
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Re-read OpenCode service configuration after pairing
+      ansible.builtin.slurp:
+        src: "{{ coding_vm_opencode_service_json }}"
+      register: coding_vm_service_json_final
+
+    - name: Record final OpenCode service configuration
+      ansible.builtin.set_fact:
+        coding_vm_service_config: >-
+          {{ ((coding_vm_service_json_final.content | default('e30=')) | b64decode) | from_json }}
+
+    - name: Require persisted phone remote route and stable password
+      ansible.builtin.assert:
+        that:
+          - coding_vm_service_config.get('remote', {}).get('route', '') | length > 0
+          - coding_vm_service_config.get('remoteAccepted', false) | bool
+          - coding_vm_service_config.get('password', '') | length > 0
+          - coding_vm_service_config.get('port', 0) | int == coding_vm_opencode_service_port | int
+        quiet: true
+
+    - name: Enable and start peter OpenCode user service
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          runuser -u {{ coding_vm_user }} -- env XDG_RUNTIME_DIR={{ coding_vm_runtime_dir }} systemctl --user daemon-reload
+          runuser -u {{ coding_vm_user }} -- env XDG_RUNTIME_DIR={{ coding_vm_runtime_dir }} systemctl --user enable opencode.service >/dev/null
+          if ! runuser -u {{ coding_vm_user }} -- env XDG_RUNTIME_DIR={{ coding_vm_runtime_dir }} systemctl --user is-active --quiet opencode.service; then
+            runuser -u {{ coding_vm_user }} -- env XDG_RUNTIME_DIR={{ coding_vm_runtime_dir }} systemctl --user start opencode.service
+            echo started
+          fi
+        executable: /bin/bash
+      register: coding_vm_opencode_service
+      changed_when: "'started' in coding_vm_opencode_service.stdout"
+
+    - name: Wait for the OpenCode background service
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/opencode
+          - service
+          - status
+      become_user: "{{ coding_vm_user }}"
+      environment: "{{ coding_vm_user_env }}"
+      register: coding_vm_opencode_status
+      changed_when: false
+      retries: 15
+      delay: 2
+      until: >-
+        coding_vm_opencode_status.rc == 0 and
+        ('http://127.0.0.1:' ~ coding_vm_opencode_service_port | string) in coding_vm_opencode_status.stdout
+
+    - name: Configure App-bot git author name
+      ansible.builtin.command:
+        argv:
+          - git
+          - config
+          - --global
+          - user.name
+          - "{{ coding_vm_app_metadata.slug }}[bot]"
+      become_user: "{{ coding_vm_user }}"
+      environment: "{{ coding_vm_user_env }}"
+      changed_when: false
+
+    - name: Configure App-bot git author email
+      ansible.builtin.command:
+        argv:
+          - git
+          - config
+          - --global
+          - user.email
+          - "{{ coding_vm_app_metadata.bot_user_id }}+{{ coding_vm_app_metadata.slug }}[bot]@users.noreply.github.com"
+      become_user: "{{ coding_vm_user }}"
+      environment: "{{ coding_vm_user_env }}"
+      changed_when: false
+
+    - name: Configure git GitHub App credential helper
+      ansible.builtin.command:
+        argv:
+          - git
+          - config
+          - --global
+          - credential.https://github.com.helper
+          - "!/usr/local/bin/git-credential-github-app"
+      become_user: "{{ coding_vm_user }}"
+      environment: "{{ coding_vm_user_env }}"
+      changed_when: false
+
+    - name: Verify git identity and credential helper configuration
+      ansible.builtin.command:
+        argv:
+          - git
+          - config
+          - --global
+          - --list
+      become_user: "{{ coding_vm_user }}"
+      environment: "{{ coding_vm_user_env }}"
+      register: coding_vm_git_config
+      changed_when: false
+
+    - name: Require App-bot git identity and credential helper
+      ansible.builtin.assert:
+        that:
+          - >-
+            ('user.name=' ~ coding_vm_app_metadata.slug ~ '[bot]') in coding_vm_git_config.stdout_lines
+          - >-
+            ('user.email=' ~ coding_vm_app_metadata.bot_user_id ~ '+' ~ coding_vm_app_metadata.slug ~ '[bot]@users.noreply.github.com')
+            in coding_vm_git_config.stdout_lines
+          - >-
+            'credential.https://github.com.helper=!/usr/local/bin/git-credential-github-app'
+            in coding_vm_git_config.stdout_lines
+        quiet: true
+
+    - name: Verify gh wrapper version
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/gh
+          - --version
+      become_user: "{{ coding_vm_user }}"
+      environment: "{{ coding_vm_user_env }}"
+      changed_when: false
+
+    - name: Remove empty finalization staging directory
+      ansible.builtin.file:
+        path: "{{ coding_vm_staging_dir }}"
+        state: absent

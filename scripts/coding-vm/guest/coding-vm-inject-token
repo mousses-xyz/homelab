@@ -1,0 +1,21 @@
+#!/bin/bash
+set -euo pipefail
+
+# Runs as root through the QEMU guest agent. Reads the token from stdin and
+# atomically installs it in peter's tmpfs directory with restrictive modes.
+token_file="${CODING_VM_GITHUB_TOKEN_FILE:-/run/peter/github-token}"
+inject_user="${CODING_VM_INJECT_USER:-peter}"
+token="$(cat)"
+token="${token//[$'\r\n']/}"
+[[ -n "$token" ]] || { echo "empty GitHub App token on stdin" >&2; exit 1; }
+
+token_dir="$(dirname "$token_file")"
+install -d -o "$inject_user" -g "$inject_user" -m 0700 "$token_dir"
+tmp="$(mktemp "$token_dir/.token.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+umask 077
+printf '%s\n' "$token" > "$tmp"
+chown "$inject_user:$inject_user" "$tmp"
+chmod 0600 "$tmp"
+mv -f "$tmp" "$token_file"
+trap - EXIT
