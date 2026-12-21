@@ -22,9 +22,10 @@ The `clean` snapshot is taken only after all baseline configuration is baked in:
 - OpenRouter provider credentials imported into OpenCode
 - OpenCode remote/phone pairing configuration (OpenTunnel) with auto-started
   background service
-- `jarvis` as a real `mousses-xyz` org member with write access, plus a
-  write-only GitHub App installed on `mousses-xyz` as the VM's git/`gh`
-  machine identity (commits authored by the App's `<app-slug>[bot]` identity)
+- App-only GitHub identity: a write-only GitHub App installed on
+  `mousses-xyz` as the VM's sole git/`gh` identity (commits authored by the
+  App's `<app-slug>[bot]` account). No separate `jarvis` GitHub user is added
+  to the org; `jarvis` remains only the Linux login user inside the VM.
 
 Every reset restores that complete configured state. Uncommitted work, cloned
 repos, OpenCode chats/database changes, installed packages, containers, and
@@ -47,7 +48,7 @@ GitHub if it must survive.
 | OpenCode | Pinned OpenCode V2 installed for `jarvis`; background service starts on boot |
 | LLM provider | OpenRouter connected in OpenCode with the user's OpenRouter credential |
 | Phone connection | OpenCode remote pairing (OpenTunnel) configured with stable password/route in `clean` |
-| GitHub identities | `jarvis` GitHub user is an org **member** with repo **Write** access on all repos; a GitHub App installed on `mousses-xyz` with write-only repo permissions provides the VM's machine credentials. Admin remains with the owner account. |
+| GitHub identity | App-only: a GitHub App installed on `mousses-xyz` (all repos) with write-only repository permissions provides all git/`gh` auth and commit/PR attribution (`<slug>[bot]`). No `jarvis` GitHub user; admin remains with the owner account. |
 | Power | `started = false`, `on_boot = false`, OpenTofu ignores `started`; controller owns lifecycle |
 | Clean snapshot | `clean` captured only after base tools and the full `jarvis` setup are verified |
 
@@ -129,11 +130,12 @@ verified inside the VM (all owned by `jarvis` with restrictive permissions):
    user can run `opencode pair --remote` over SSH to get a fresh link if the
    phone app needs to re-pair, while the stable password/route keeps existing
    paired sessions valid.
-3. **`jarvis` GitHub user and GitHub App identity:** see section 4.1. The VM
-   uses the GitHub App for git/`gh` auth and configures git author/committer to
-   the App's bot identity (`<app-slug>[bot]` and
-   `<bot-user-id>+<app-slug>[bot]@users.noreply.github.com`); the real `jarvis`
-   GitHub user is an org member with write access for human/UI identity.
+3. **GitHub App identity (app-only):** see section 4.1. The VM uses the GitHub
+   App for all git/`gh` auth and configures git author/committer to the App's
+   bot identity (`<app-slug>[bot]` and
+   `<bot-user-id>+<app-slug>[bot]@users.noreply.github.com`). No `jarvis`
+   GitHub user or org membership is needed; `jarvis` is the local Linux login
+   user only.
 4. **Verification:** run a minimal OpenCode/OpenRouter request as `jarvis`,
    confirm `opencode service status` and remote pairing works from a phone or
    API check, confirm the App credential helper obtains a valid token,
@@ -142,17 +144,18 @@ verified inside the VM (all owned by `jarvis` with restrictive permissions):
 
 Only then power off the VM cleanly and create the `clean` snapshot.
 
-### 4.1 GitHub roles: owner admin, jarvis user, and GitHub App
+### 4.1 GitHub roles: owner admin and GitHub App (app-only)
 
 GitHub has **no "write" org role**: an organization role is either Owner or
 Member, and read/write permissions are per-repository (Read, Triage, Write,
-Maintain, Admin). The intended split is therefore:
+Maintain, Admin). This plan uses **only** the owner account and a GitHub App;
+no `jarvis` GitHub user is created or invited. (`jarvis` is only the Linux
+login account inside the VM.)
 
 | Identity | Membership / role | What it can do | What it cannot do |
 |---|---|---|---|
 | `petermousses` (owner) | Org Owner + repo Admin | Manage org settings, members, apps, runner groups, rulesets/branch protections, repo settings; approve/merge protected PRs; rotate App keys | — |
-| `jarvis` (real GitHub user) | Org **Member** invited to the org; **Write** repo role on all `mousses-xyz` repos (org team with Write, or per-repo Write) | Browse/participate in org; push branches, open/update issues/PRs subject to rulesets; serve as a visible human identity/assignee/notifications | Cannot manage org settings/members/apps, change repo settings, edit rulesets, bypass branch protections, or manage runners; not an admin/owner |
-| GitHub App (e.g. `jarvis-coding`) | Installed on `mousses-xyz` for **All repositories** (includes future repos); no org membership/role | Mint installation tokens; read/write repository contents, open/update PRs, and edit workflows if granted; act as `<app-slug>[bot]` | Has no org administration, member, runner, ruleset, or repo-admin permissions; tokens expire after 1 hour and only access repos in this installation |
+| GitHub App (e.g. `jarvis-coding`) | Installed on `mousses-xyz` for **All repositories** (includes future repos); no org membership/role | Mint installation tokens; read/write repository contents, open/update PRs, and edit workflows if granted; commit and act as `<app-slug>[bot]` | Has no org administration, member, runner, ruleset, or repo-admin permissions; tokens expire after 1 hour and only access repos in this installation |
 
 Recommended App repository permissions (least privilege, write-only scope):
 
@@ -168,10 +171,10 @@ Recommended App repository permissions (least privilege, write-only scope):
   permissions.
 
 The App is created and installed by the owner; the owner can suspend it,
-uninstall it, or rotate its private key at any time. Both the `jarvis` user and
-the App have write-level access only; existing rulesets still require PRs and
-owner approval on protected branches. Write access on repos without rulesets
-still permits direct pushes/merges, so add rulesets there if PR-only is wanted.
+uninstall it, or rotate its private key at any time. The App has write-level
+access only; existing rulesets still require PRs and owner approval on
+protected branches. Write access on repos without rulesets still permits
+direct pushes, so add rulesets there if PR-only is wanted.
 
 **How the App authenticates inside the VM (recommended: host-held key):**
 
@@ -191,9 +194,8 @@ still permits direct pushes/merges, so add rulesets there if PR-only is wanted.
   guest. A simpler fallback is baking the App key root-only into `clean` with
   a guest systemd timer minting tokens locally; this is self-contained but puts
   the private key in the snapshot and requires recreating `clean` to rotate it.
-- `jarvis` user's GitHub login/SSH key is not needed inside the VM when the App
-  provides git auth. `jarvis` remains the real org member with Write access
-  (and can log in to GitHub UI separately).
+- No personal GitHub user credential, GitHub SSH key, or PAT is needed inside
+  the VM. The App is the sole GitHub identity for the environment.
 
 **Attribution (App-authored commits):** yes — commits can be attributed to the
 App's bot user. The bot login is `<app-slug>[bot]` (e.g. `jarvis-coding[bot]`).
@@ -210,30 +212,29 @@ This makes both the Git author and committer show the App's bot name/avatar in
 GitHub, matching the App that pushes branches and opens PRs. The email format
 is GitHub's App-bot noreply convention; the prefix must be the bot user's ID.
 The VM's git config is part of the clean snapshot (the ID/slug are not secret),
-while the App key stays on `kitty`. If human co-authorship is wanted, add a
-`Co-authored-by: jarvis <...>` trailer to commit messages. Commits made with
-the git CLI are normal unsigned commits; if GitHub-verified/signed commits are
-required, the agent should create commits through GitHub's API (`createCommitOnBranch`
-/ Git Data API) using the App token, which GitHub signs as the App.
+while the App key stays on `kitty`. Commits made with the git CLI are normal
+unsigned commits; if GitHub-verified/signed commits are required, the agent
+should create commits through GitHub's API (`createCommitOnBranch` / Git Data
+API) using the App token, which GitHub signs as the App.
 
 PRs and API actions also appear as `<app-slug>[bot]`; the App cannot approve its
-own PR, so the owner reviews/approves/merges. The real `jarvis` user remains
-the org member with write access; its personal GitHub credentials are not
-needed in the VM.
+own PR, so the owner reviews/approves/merges. There is no separate user
+identity to keep in sync or remove from the org later — uninstall/suspend the
+App or remove the owner's access to revoke it.
 
 ### Snapshot secret tradeoff
 
 Because the user wants every reset to restore a ready-to-use OpenCode +
-OpenRouter + phone connection + `jarvis` GitHub identity environment, the
-corresponding credentials/config are intentionally stored in the `clean`
-snapshot (VM disk on `local-zfs`). Protect `clean` and Proxmox host access
-accordingly; keep secrets out of git, Ansible group vars, logs, and docs. To
-rotate the OpenRouter key, OpenCode password, or guest tooling, update the
-booted VM (or rerun the finalize playbook), verify, then recreate `clean`.
-The GitHub App private key stays on `kitty` (not in the snapshot) and can be
-rotated there without rebuilding `clean`. Prefer a dedicated OpenRouter key and
-a dedicated App installed only on `mousses-xyz` so compromise is bounded and
-revocation is simple.
+OpenRouter + phone connection + GitHub App environment, the corresponding
+non-App credentials/config (OpenRouter credential, OpenCode service password)
+are intentionally stored in the `clean` snapshot (VM disk on `local-zfs`).
+Protect `clean` and Proxmox host access accordingly; keep secrets out of git,
+Ansible group vars, logs, and docs. To rotate the OpenRouter key, OpenCode
+password, or guest tooling, update the booted VM (or rerun the finalize
+playbook), verify, then recreate `clean`. The GitHub App private key stays on
+`kitty` (not in the snapshot) and can be rotated there without rebuilding
+`clean`. Prefer a dedicated OpenRouter key and a dedicated App installed only
+on `mousses-xyz` so compromise is bounded and revocation is simple.
 
 ## 5. Lifecycle controller
 
@@ -246,7 +247,7 @@ reuse the `ProxmoxClient` pattern from `scripts/gh-runner/controller.py`.
 |---|---|
 | `coding-vm start` | Start the VM from its current disk state; do not roll back. If already running, report it and do nothing. Preserve all work/state across stop/start and chats. |
 | `coding-vm stop` | Graceful guest shutdown via guest agent (`qm shutdown` fallback/timeout); do not roll back. Current VM state is preserved for the next `start`. |
-| `coding-vm reset` | Explicit reset only: stop the VM if needed, `qm rollback 117 clean`, and start fresh (or `--no-start` to leave it stopped on the clean snapshot). All changes since `clean` are discarded; baked OpenCode/OpenRouter/phone/`jarvis` setup is restored. |
+| `coding-vm reset` | Explicit reset only: stop the VM if needed, `qm rollback 117 clean`, and start fresh (or `--no-start` to leave it stopped on the clean snapshot). All changes since `clean` are discarded; baked OpenCode/OpenRouter/phone/App-bot setup is restored. |
 | `coding-vm status` | VM power state, `clean` snapshot presence, uptime, whether the rollback baseline is untouched/current. |
 
 No automatic reset occurs on SSH logout, OpenCode disconnect, chat completion,
@@ -262,9 +263,9 @@ Expected workflow:
   `coding-vm stop` when done; next `start` resumes the same in-VM state.
 - Clean slate: push/PR work to GitHub, then `coding-vm reset`; VM returns to
   the baked `clean` snapshot (toolchains, OpenCode + OpenRouter + phone config,
-  guest GitHub App credential helper, empty repo/cache state) and the host auth
-  service injects a fresh App installation token. Phone may need a fresh
-  `opencode pair --remote` link if its pairing expired.
+  App-bot git identity, guest GitHub App credential helper, empty repo/cache
+  state) and the host auth service injects a fresh App installation token.
+  Phone may need a fresh `opencode pair --remote` link if its pairing expired.
 
 Rollback without the controller is also possible from `kitty`:
 `qm stop 117 && qm rollback 117 clean && qm start 117`.
@@ -314,10 +315,10 @@ Rollback without the controller is also possible from `kitty`:
 Do not commit secrets; keep `.terraform.lock.hcl` files local/ignored. Do not
 modify `gh-runner-1`, `k3s-worker-1`, Tower UniFi records, or existing runner
 network rules. Secret inputs for finalization (OpenCode/OpenRouter export,
-OpenCode service password, GitHub App ID/private key, `jarvis` handle/email,
-GitHub account details) stay in untracked local files under
-`~/.config/coding-vm/` and are copied with `no_log` tasks (App key only to
-`kitty`, never the guest).
+OpenCode service password, GitHub App ID/slug/bot-user-ID/private key) stay in
+untracked local files under `~/.config/coding-vm/` and are copied with
+`no_log` tasks (App key only to `kitty`, never the guest; App ID/slug/bot user
+ID are non-secret and baked into guest git config).
 
 ## 7. Apply and verification order
 
@@ -335,16 +336,15 @@ GitHub account details) stay in untracked local files under
    Verify users, sudo, SSH KEX/host key, toolchains
    (Docker/Buildx, Rust/cargo, kubectl, Node/npm, `gh`, OpenCode version),
    and that `gh-runner-1`/`k3s-worker-1` are unaffected.
-6. **GitHub org setup (owner/admin action, before snapshotting):**
-   - Invite the real `jarvis` GitHub user to `mousses-xyz` as a **Member** (not
-     Owner) and grant **Write** on all repos via an org team or per-repo
-     collaborator access; `jarvis` accepts the invite.
+6. **GitHub org setup (owner/admin action, app-only, before snapshotting):**
    - Create the GitHub App (e.g. `jarvis-coding`) in org settings with only
      `Contents`, `Pull requests`, optional `Workflows` write permissions;
      install it on **All repositories** in `mousses-xyz`; generate its private
      key and store it locally under `~/.config/coding-vm/`. No webhook needed.
-7. **Finalize `jarvis` setup before snapshotting** (needs the finalized
-   `jarvis` GitHub user/App and local OpenRouter/OpenCode config):
+     No `jarvis` GitHub user, org invite, team, or collaborator grant is
+     required.
+7. **Finalize `jarvis` Linux/OpenCode/App setup before snapshotting** (needs
+   the GitHub App and local OpenRouter/OpenCode config):
    - Install/import OpenCode config and OpenRouter credential as `jarvis`;
      verify `opencode auth list`, `opencode models`, and a minimal OpenRouter
      request.
@@ -376,11 +376,11 @@ GitHub account details) stay in untracked local files under
    - Verify `tf plan` shows no drift from start/stop/reset (`started`
      ignored), and `gh-runner-1`/`k3s-worker-1` remain unaffected.
 10. **Future updates** (OpenRouter key, OpenCode password, toolchains, App
-    key rotation, `jarvis` org/repo access changes): update the booted VM via
-    finalize playbook and recreate `clean` snapshot for guest-side changes;
+    key rotation, App permission/installation changes): update the booted VM
+    via finalize playbook and recreate `clean` snapshot for guest-side changes;
     rotate the App private key on `kitty`/local without rebuilding the snapshot
-    (host-held design). `jarvis` user membership/permission changes are managed
-    in GitHub by the owner.
+    (host-held design). App permissions/installation are managed in GitHub by
+    the owner and take effect on the next token mint.
 
 Rollback: `coding-vm stop`/`qm stop 117`, `qm rollback 117 clean`, and remove
 the new OpenTofu/UniFi resources if retiring the VM.
@@ -390,12 +390,10 @@ the new OpenTofu/UniFi resources if retiring the VM.
 1. Confirm VM name `coding-1` vs `jarvis-1`, IP `10.9.18.17`, and size
    6 vCPU / 12 GiB / 96 GiB (or runner-sized 4/8/64).
 2. Confirm `jarvis` should have passwordless sudo (or Docker group only).
-3. GitHub identity details: confirm the `jarvis` GitHub handle for org
-   membership (commits will be authored by the App bot, with optional
-   `Co-authored-by: jarvis` trailers); App name/slug (e.g. `jarvis-coding`);
-   whether the App gets `Workflows: Read and write` and optional
-   `Issues`/`Actions` read; confirm host-held App key/token injection
-   (recommended) vs baking the App private key into `clean`.
+3. GitHub App details: confirm App name/slug (e.g. `jarvis-coding`), whether
+   the App gets `Workflows: Read and write` and optional `Issues`/`Actions`
+   read, and confirm host-held App key/token injection (recommended) vs baking
+   the App private key into `clean`. No `jarvis` GitHub user is involved.
 4. OpenRouter/OpenCode: confirm using the existing OpenRouter credential (or
    a dedicated key for the VM), desired default model, and whether to copy
    local CLI preferences (`cli.json`).
