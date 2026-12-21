@@ -94,26 +94,6 @@
           AuthenticationMethods publickey
       notify: Restart sshd
 
-    - name: Ensure peter has sudo and docker groups
-      ansible.builtin.user:
-        name: "{{ coding_vm_user }}"
-        shell: /bin/bash
-        home: "{{ coding_vm_user_home }}"
-        groups: sudo,docker
-        append: true
-        password: "!"
-        update_password: always
-
-    - name: Ensure passwordless sudo for peter
-      ansible.builtin.copy:
-        dest: /etc/sudoers.d/90-coding-vm
-        owner: root
-        group: root
-        mode: "0440"
-        validate: /usr/sbin/visudo -cf %s
-        content: |
-          {{ coding_vm_user }} ALL=(ALL) NOPASSWD:ALL
-
     - name: Install base coding packages
       ansible.builtin.apt:
         name:
@@ -141,6 +121,26 @@
           - xz-utils
         state: present
         update_cache: true
+
+    - name: Ensure peter has sudo and docker groups
+      ansible.builtin.user:
+        name: "{{ coding_vm_user }}"
+        shell: /bin/bash
+        home: "{{ coding_vm_user_home }}"
+        groups: sudo,docker
+        append: true
+        password: "!"
+        update_password: always
+
+    - name: Ensure passwordless sudo for peter
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/90-coding-vm
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+        content: |
+          {{ coding_vm_user }} ALL=(ALL) NOPASSWD:ALL
 
     - name: Install pinned kubectl binary
       ansible.builtin.get_url:
