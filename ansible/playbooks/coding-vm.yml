@@ -231,9 +231,6 @@
         - qemu-guest-agent
         - docker
 
-    - name: Flush SSH handler and verify hardened sshd
-      ansible.builtin.meta: flush_handlers
-
     - name: Read hardened effective sshd configuration
       ansible.builtin.command: sshd -T
       register: sshd_hardened
