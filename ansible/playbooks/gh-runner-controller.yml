@@ -1,0 +1,199 @@
+---
+# Deploys the host-side ephemeral runner controller on kitty (Proxmox host).
+#
+# Run from ansible/ after gh-runner.yml has provisioned the VM and the VM has
+# been stopped cleanly. The first run creates the `clean` snapshot if absent,
+# installs the controller and GitHub App private key, and starts the systemd
+# service.
+#
+# You need a GitHub App installed on the mousses-xyz org with the organization
+# permission "Self-hosted runners: Read and write" and its private key saved at
+# gh_runner_controller_private_key_file. Set GH_RUNNER_APP_ID or fill in
+# gh_runner_controller_app_id in group_vars/proxmox_hosts.yml.
+- name: Deploy ephemeral GitHub Actions runner controller
+  hosts: proxmox_hosts
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Require controller settings
+      ansible.builtin.assert:
+        that:
+          - gh_runner_controller_org | length > 0
+          - gh_runner_controller_app_id | string | length > 0
+          - gh_runner_controller_runner_group_id | string | length > 0
+          - gh_runner_controller_vm_id | string | length > 0
+          - gh_runner_controller_snapshot | length > 0
+          - gh_runner_controller_private_key_file | length > 0
+          - gh_runner_controller_labels | length > 0
+        fail_msg: >-
+          Set gh_runner_controller_app_id in
+          group_vars/proxmox_hosts.yml and the other controller settings
+          before deploying.
+
+    - name: Check the GitHub App private key exists on the control node
+      ansible.builtin.stat:
+        path: "{{ gh_runner_controller_private_key_file }}"
+      delegate_to: localhost
+      become: false
+      register: gh_runner_app_key_stat
+
+    - name: Require the GitHub App private key
+      ansible.builtin.assert:
+        that:
+          - gh_runner_app_key_stat.stat.exists
+        fail_msg: >-
+          Save the GitHub App private key at
+          {{ gh_runner_controller_private_key_file }} (chmod 600) before
+          deploying the controller.
+
+    - name: Read gh-runner-1 power state
+      ansible.builtin.command:
+        argv:
+          - qm
+          - status
+          - "{{ gh_runner_controller_vm_id }}"
+      register: gh_runner_vm_status
+      changed_when: false
+
+    - name: Require gh-runner-1 to be stopped before snapshotting
+      ansible.builtin.assert:
+        that:
+          - "'status: stopped' in gh_runner_vm_status.stdout"
+        fail_msg: >-
+          Stop gh-runner-1 cleanly before deploying the controller so the clean
+          snapshot captures a quiescent VM.
+
+    - name: Read gh-runner-1 snapshots
+      ansible.builtin.command:
+        argv:
+          - pvesh
+          - get
+          - "/nodes/{{ gh_runner_controller_node }}/qemu/{{ gh_runner_controller_vm_id }}/snapshot"
+          - --output-format
+          - json
+      register: gh_runner_snapshots_raw
+      changed_when: false
+
+    - name: Create the clean snapshot on first deployment
+      ansible.builtin.command:
+        argv:
+          - qm
+          - snapshot
+          - "{{ gh_runner_controller_vm_id }}"
+          - "{{ gh_runner_controller_snapshot }}"
+          - --description
+          - "Provisioned clean gh-runner-1 VM snapshot; the controller rolls back before every job."
+      when: >-
+        gh_runner_controller_snapshot not in
+        (gh_runner_snapshots_raw.stdout | from_json | map(attribute='name') | list)
+
+    - name: Ensure python3-cryptography is installed on kitty
+      ansible.builtin.apt:
+        name: python3-cryptography
+        state: present
+
+    - name: Ensure controller directories exist
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - path: /usr/local/lib/gh-runner-controller
+          mode: "0755"
+        - path: /etc/gh-runner-controller
+          mode: "0700"
+
+    - name: Install controller script
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../scripts/gh-runner/controller.py"
+        dest: /usr/local/lib/gh-runner-controller/controller.py
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Restart gh-runner-controller
+
+    - name: Verify controller script compiles
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -m
+          - py_compile
+          - /usr/local/lib/gh-runner-controller/controller.py
+      changed_when: false
+
+    - name: Install GitHub App private key on kitty
+      ansible.builtin.copy:
+        content: "{{ lookup('file', gh_runner_controller_private_key_file) }}"
+        dest: "{{ gh_runner_controller_private_key_path }}"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      notify: Restart gh-runner-controller
+
+    - name: Write controller configuration
+      ansible.builtin.copy:
+        dest: /etc/gh-runner-controller/config.json
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          {{ gh_runner_controller_config | to_nice_json(indent=2) }}
+        # Config is built below so the JSON keys stay aligned with Config.load.
+      vars:
+        gh_runner_controller_config:
+          org: "{{ gh_runner_controller_org }}"
+          app_id: "{{ gh_runner_controller_app_id | int }}"
+          private_key_path: "{{ gh_runner_controller_private_key_path }}"
+          runner_group_id: "{{ gh_runner_controller_runner_group_id | int }}"
+          vm_id: "{{ gh_runner_controller_vm_id | int }}"
+          node: "{{ gh_runner_controller_node }}"
+          snapshot: "{{ gh_runner_controller_snapshot }}"
+          runner_name_prefix: "{{ gh_runner_controller_runner_name_prefix }}"
+          labels: "{{ gh_runner_controller_labels }}"
+          work_folder: "_work"
+          poll_interval_seconds: "{{ gh_runner_controller_poll_interval_seconds | float }}"
+          agent_timeout_seconds: "{{ gh_runner_controller_agent_timeout_seconds | float }}"
+          min_cycle_seconds: "{{ gh_runner_controller_min_cycle_seconds | float }}"
+          error_backoff_seconds: "{{ gh_runner_controller_error_backoff_seconds | float }}"
+      notify: Restart gh-runner-controller
+
+    - name: Install controller systemd unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/gh-runner-controller.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Ephemeral GitHub Actions runner controller for gh-runner-1
+          After=network-online.target pve-cluster.service
+          Wants=network-online.target
+          StartLimitIntervalSec=0
+
+          [Service]
+          Type=simple
+          ExecStart=/usr/bin/python3 -u /usr/local/lib/gh-runner-controller/controller.py --config /etc/gh-runner-controller/config.json
+          Restart=always
+          RestartSec=10
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Restart gh-runner-controller
+
+    - name: Enable and start gh-runner-controller
+      ansible.builtin.systemd:
+        name: gh-runner-controller
+        enabled: true
+        state: started
+        daemon_reload: true
+
+  handlers:
+    - name: Restart gh-runner-controller
+      ansible.builtin.systemd:
+        name: gh-runner-controller
+        state: restarted
+        daemon_reload: true

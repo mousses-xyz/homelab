@@ -41,3 +41,9 @@ variable "vm_ssh_public_key" {
   default     = ""
   description = "SSH public key installed for the peter user on OpenTofu-managed VMs. Required before k3s-worker-1 is started."
 }
+
+variable "gh_runner_ssh_public_key" {
+  type        = string
+  default     = ""
+  description = "SSH public key installed for the peter user on the ephemeral gh-runner-1 VM. Required before the VM is applied."
+}

@@ -1,0 +1,26 @@
+# Host-side controller settings for the ephemeral gh-runner-1 VM on kitty.
+gh_runner_controller_org: "mousses-xyz"
+# GitHub App ID for homelab-gh-runner (not a secret; private key stays local
+# and root-only on kitty).
+gh_runner_controller_app_id: 6294868
+gh_runner_controller_runner_group_id: 3
+gh_runner_controller_node: "kitty"
+gh_runner_controller_vm_id: 116
+gh_runner_controller_snapshot: "clean"
+gh_runner_controller_runner_name_prefix: "gh-runner-1"
+gh_runner_controller_labels:
+  - self-hosted
+  - Linux
+  - X64
+  - proxmox
+  - ephemeral
+
+# Local path on the Mac (control node) to the GitHub App private key.
+gh_runner_controller_private_key_file: "/Users/petermousses/.config/gh-runner/github-app.pem"
+# Root-only path on kitty.
+gh_runner_controller_private_key_path: "/etc/gh-runner-controller/github-app.pem"
+
+gh_runner_controller_poll_interval_seconds: 5
+gh_runner_controller_agent_timeout_seconds: 120
+gh_runner_controller_min_cycle_seconds: 15
+gh_runner_controller_error_backoff_seconds: 30
