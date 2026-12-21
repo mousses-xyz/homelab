@@ -42,7 +42,7 @@ coding_vm_gh_sha256: "09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba
 # Pinned OpenCode V2 release and SHA-256 from the release asset digest.
 coding_vm_opencode_version: "v2.2.5"
 coding_vm_opencode_url: "https://github.com/anomalyco/opencode/releases/download/v2.2.5/opencode-linux-x64.tar.gz"
-coding_vm_opencode_sha256: "09f44302c10fd036912f59c81fd1aef5df45dd06f649197f9dfc9bbe2a9520e3"
+coding_vm_opencode_sha256: "09f44302c10fd036912f59c81fd1aef5df45dd06f649197f9dfc9bbe2a79614e"
 
 # OpenCode/phone finalization settings. Secrets are read from local untracked
 # files under ~/.config/coding-vm/ and are never committed.
