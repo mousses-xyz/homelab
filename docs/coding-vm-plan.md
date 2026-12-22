@@ -112,6 +112,12 @@ Local untracked inputs live under `~/.config/coding-vm/` (mode `0700`):
 | `opencode-service-password` | Stable OpenCode service password |
 | `cli.json` | Optional OpenCode CLI preferences copied to `~/.config/opencode/cli.json` |
 
+`openrouter-auth.json` is exported from the existing OpenRouter credential in
+the local Mac OpenCode credential store with `opencode auth export openrouter`
+(no personal OpenCode session database is copied). It is imported into the
+guest with `opencode auth import --standalone`; the staged export file is then
+deleted from the guest.
+
 Finalization:
 
 1. Installs guest helpers under `/usr/local/bin`, `/usr/local/sbin`:
@@ -285,3 +291,52 @@ running VM via the playbooks, verify, stop cleanly, and recreate `clean`.
 App key rotation stays host-side on `kitty` and does not require rebuilding
 the snapshot; App permissions/installation changes take effect on the next
 token mint.
+
+## 9. Quick commands
+
+All `coding-vm` commands run as root on `kitty`:
+
+```bash
+# From the Mac
+ssh -i ~/.ssh/kitty root@kitty.mousses.xyz
+
+# Lifecycle on kitty
+coding-vm status
+coding-vm start
+coding-vm stop
+coding-vm reset
+coding-vm reset --no-start
+
+# Manual snapshot/status checks on kitty
+qm status 117
+qm listsnapshot 117
+systemctl status coding-vm-auth --no-pager
+journalctl -u coding-vm-auth -n 50 --no-pager
+```
+
+Inside the VM as `peter`:
+
+```bash
+# From the Mac
+ssh -i ~/.ssh/coding_vm peter@coding-1.mousses.xyz
+
+# OpenCode and phone pairing
+opencode service status
+systemctl --user status opencode.service --no-pager
+journalctl --user -u opencode.service -n 50 --no-pager
+opencode auth list
+opencode models
+opencode pair --remote        # prints a fresh one-time phone pairing link/QR
+
+# GitHub App auth and committed identity
+ls -l /run/peter/github-token
+gh auth status
+gh api graphql -f query='{viewer{login}}'
+git config --global --list
+```
+
+`opencode pair --remote` prints one-time links that expire after about five
+minutes and are not stored in the snapshot. Existing paired phones use the
+stable tunnel route and password already persisted in
+`~/.config/opencode/service.json`; generate a fresh link only when a phone
+needs to pair or re-pair.
