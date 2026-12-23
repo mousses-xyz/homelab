@@ -1,0 +1,297 @@
+---
+# Provisions the snapshot-resettable coding VM coding-1. The VM is created
+# stopped by OpenTofu and booted once for this playbook; finalization runs
+# separately before the clean snapshot is created.
+#
+# Run from the ansible/ directory:
+#   /tmp/ansible-venv/bin/ansible-playbook -i hosts playbooks/coding-vm.yml
+- name: Provision snapshot-resettable coding VM
+  hosts: coding_vms
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Require coding VM settings
+      ansible.builtin.assert:
+        that:
+          - coding_vm_ip | length > 0
+          - coding_vm_node_version | length > 0
+          - coding_vm_node_url | length > 0
+          - coding_vm_node_sha256 | length > 0
+          - coding_vm_gh_version | length > 0
+          - coding_vm_gh_url | length > 0
+          - coding_vm_gh_sha256 | length > 0
+          - coding_vm_opencode_version | length > 0
+          - coding_vm_opencode_url | length > 0
+          - coding_vm_opencode_sha256 | length > 0
+        quiet: true
+
+    - name: Wait for cloud-init
+      ansible.builtin.command: cloud-init status --wait
+      register: cloud_init
+      changed_when: false
+      failed_when: cloud_init.rc not in [0, 2]
+      retries: 30
+      delay: 10
+      until: cloud_init.rc in [0, 2]
+
+    - name: Require the reserved Guest VLAN address
+      ansible.builtin.assert:
+        that:
+          - ansible_default_ipv4.address == coding_vm_ip
+        fail_msg: >-
+          Expected {{ coding_vm_ip }} on the Guest VLAN, got
+          {{ ansible_default_ipv4.address | default('unknown') }}.
+          Check the UniFi DHCP reservation before provisioning.
+
+    - name: Read effective sshd configuration
+      ansible.builtin.command: sshd -T
+      register: sshd_effective
+      changed_when: false
+
+    - name: Require hybrid post-quantum key exchange
+      ansible.builtin.assert:
+        that:
+          - "'mlkem768x25519-sha256' in sshd_effective.stdout"
+        fail_msg: >-
+          sshd is not offering mlkem768x25519-sha256. Upgrade OpenSSH before
+          provisioning.
+        quiet: true
+
+    - name: Replace SSH host keys with a single ECDSA P-384 key
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          shopt -s nullglob
+          keys=(/etc/ssh/ssh_host_*_key)
+          key_count="$(ls -1 /etc/ssh/ssh_host_*_key 2>/dev/null | wc -l)"
+          if [ "$key_count" -eq 1 ] && [ -f /etc/ssh/ssh_host_ecdsa_key ] && [ -f /etc/ssh/ssh_host_ecdsa_key.pub ] && ssh-keygen -l -f /etc/ssh/ssh_host_ecdsa_key.pub | grep -q 'ECDSA'; then
+            echo unchanged
+          else
+            rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub
+            ssh-keygen -q -t ecdsa -b 384 -N '' -C 'coding-1 host key' -f /etc/ssh/ssh_host_ecdsa_key
+            chmod 600 /etc/ssh/ssh_host_ecdsa_key
+            chmod 644 /etc/ssh/ssh_host_ecdsa_key.pub
+            echo rotated
+          fi
+        executable: /bin/bash
+      register: host_key_rotation
+      changed_when: "'rotated' in host_key_rotation.stdout"
+      notify: Restart sshd
+
+    - name: Enforce key-only SSH for coding-1
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/00-coding-vm-hardening.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by Ansible for coding-1.
+          PubkeyAuthentication yes
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitRootLogin no
+          AuthenticationMethods publickey
+      notify: Restart sshd
+
+    - name: Install base coding packages
+      ansible.builtin.apt:
+        name:
+          - build-essential
+          - ca-certificates
+          - cargo
+          - curl
+          - docker-buildx
+          - docker.io
+          - fd-find
+          - fzf
+          - git
+          - jq
+          - libssl-dev
+          - pkg-config
+          - python3
+          - python3-pip
+          - python3-venv
+          - qemu-guest-agent
+          - ripgrep
+          - rustc
+          - tar
+          - tmux
+          - unzip
+          - xz-utils
+        state: present
+        update_cache: true
+
+    - name: Ensure peter has sudo and docker groups
+      ansible.builtin.user:
+        name: "{{ coding_vm_user }}"
+        shell: /bin/bash
+        home: "{{ coding_vm_user_home }}"
+        groups: sudo,docker
+        append: true
+        password: "!"
+        update_password: always
+
+    - name: Ensure passwordless sudo for peter
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/90-coding-vm
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+        content: |
+          {{ coding_vm_user }} ALL=(ALL) NOPASSWD:ALL
+
+    - name: Install pinned kubectl binary
+      ansible.builtin.get_url:
+        url: "{{ coding_vm_kubectl_url }}"
+        dest: /usr/local/bin/kubectl
+        owner: root
+        group: root
+        mode: "0755"
+        checksum: "sha256:{{ coding_vm_kubectl_sha256 }}"
+
+    - name: Ensure Docker CLI plugin directory exists
+      ansible.builtin.file:
+        path: /usr/local/lib/docker/cli-plugins
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install pinned Docker Buildx plugin
+      ansible.builtin.get_url:
+        url: "{{ coding_vm_buildx_url }}"
+        dest: /usr/local/lib/docker/cli-plugins/docker-buildx
+        owner: root
+        group: root
+        mode: "0755"
+        checksum: "sha256:{{ coding_vm_buildx_sha256 }}"
+
+    - name: Install pinned Node.js LTS into /usr/local
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          install -d -m 0755 /usr/local/lib/nodejs
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsSL --retry 5 --retry-delay 2 -o "$tmp/node.tar.xz" "{{ coding_vm_node_url }}"
+          echo "{{ coding_vm_node_sha256 }}  $tmp/node.tar.xz" | sha256sum -c -
+          tar -xJf "$tmp/node.tar.xz" -C /usr/local --strip-components=1 --no-same-owner
+          touch "/usr/local/lib/nodejs/.installed-{{ coding_vm_node_version }}"
+        executable: /bin/bash
+        creates: "/usr/local/lib/nodejs/.installed-{{ coding_vm_node_version }}"
+
+    - name: Install pinned TypeScript/React/Vite npm tooling
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          npm install -g --no-audit --no-fund {{ coding_vm_npm_globals | map('quote') | join(' ') }}
+          touch /usr/local/lib/nodejs/.installed-npm-tooling
+        executable: /bin/bash
+      args:
+        creates: /usr/local/lib/nodejs/.installed-npm-tooling
+
+    - name: Install pinned GitHub CLI binary
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          install -d -m 0755 /usr/local/lib/coding-vm
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsSL --retry 5 --retry-delay 2 -o "$tmp/gh.tar.gz" "{{ coding_vm_gh_url }}"
+          echo "{{ coding_vm_gh_sha256 }}  $tmp/gh.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/gh.tar.gz" -C "$tmp" --no-same-owner
+          install -m 0755 "$tmp/gh_{{ coding_vm_gh_version }}_linux_amd64/bin/gh" /usr/local/lib/coding-vm/gh
+          ln -sfn /usr/local/lib/coding-vm/gh /usr/local/bin/gh
+          touch "/usr/local/lib/coding-vm/.installed-gh-{{ coding_vm_gh_version }}"
+        executable: /bin/bash
+        creates: "/usr/local/lib/coding-vm/.installed-gh-{{ coding_vm_gh_version }}"
+
+    - name: Install pinned OpenCode V2 binary
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsSL --retry 5 --retry-delay 2 -o "$tmp/opencode.tar.gz" "{{ coding_vm_opencode_url }}"
+          echo "{{ coding_vm_opencode_sha256 }}  $tmp/opencode.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/opencode.tar.gz" -C "$tmp" --no-same-owner
+          install -m 0755 "$tmp/opencode" /usr/local/bin/opencode
+          touch "/usr/local/lib/coding-vm/.installed-opencode-{{ coding_vm_opencode_version }}"
+        executable: /bin/bash
+        creates: "/usr/local/lib/coding-vm/.installed-opencode-{{ coding_vm_opencode_version }}"
+
+    - name: Ensure qemu-guest-agent and Docker are enabled and running
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop:
+        - qemu-guest-agent
+        - docker
+
+    - name: Read hardened effective sshd configuration
+      ansible.builtin.command: sshd -T
+      register: sshd_hardened
+      changed_when: false
+
+    - name: Require key-only SSH settings
+      ansible.builtin.assert:
+        that:
+          - "'pubkeyauthentication yes' in sshd_hardened.stdout"
+          - "'passwordauthentication no' in sshd_hardened.stdout"
+          - "'kbdinteractiveauthentication no' in sshd_hardened.stdout"
+          - "'permitrootlogin no' in sshd_hardened.stdout"
+          - "'authenticationmethods publickey' in sshd_hardened.stdout"
+        quiet: true
+
+    - name: Verify toolchain versions
+      ansible.builtin.command:
+        argv: "{{ item }}"
+      loop:
+        - ["/usr/local/bin/kubectl", "version", "--client"]
+        - ["/usr/local/lib/docker/cli-plugins/docker-buildx", "version"]
+        - ["/usr/local/bin/node", "--version"]
+        - ["/usr/local/bin/npm", "--version"]
+        - ["/usr/local/bin/tsc", "--version"]
+        - ["/usr/local/bin/vite", "--version"]
+        - ["/usr/local/lib/coding-vm/gh", "--version"]
+        - ["/usr/local/bin/opencode", "--version"]
+        - ["rustc", "--version"]
+      changed_when: false
+
+    - name: Verify pinned TypeScript/React/Vite package versions
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/node
+          - -e
+          - process.stdout.write(require(process.argv[1]).version)
+          - "/usr/local/lib/node_modules/{{ item.name }}/package.json"
+      loop:
+        - { name: typescript, version: "7.1.2" }
+        - { name: vite, version: "8.4.4" }
+        - { name: create-vite, version: "9.4.1" }
+        - { name: "@vitejs/plugin-react", version: "6.3.1" }
+        - { name: react, version: "19.3.1" }
+        - { name: react-dom, version: "19.3.1" }
+      register: coding_vm_npm_versions
+      changed_when: false
+      failed_when: >-
+        coding_vm_npm_versions.rc != 0 or
+        coding_vm_npm_versions.stdout != item.version
+
+    - name: Clean apt and npm caches before finalization
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          apt-get clean
+          rm -rf /root/.npm /root/.cache/npm /root/.cache/pip
+        executable: /bin/bash
+      changed_when: false
+
+  handlers:
+    - name: Restart sshd
+      ansible.builtin.systemd:
+        name: ssh
+        state: restarted

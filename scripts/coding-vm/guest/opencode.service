@@ -1,0 +1,14 @@
+[Unit]
+Description=OpenCode background server for coding-1
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/opencode serve --service
+Restart=on-failure
+RestartSec=5
+Environment=HOME=/home/peter
+
+[Install]
+WantedBy=default.target

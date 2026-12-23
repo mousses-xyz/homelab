@@ -2,16 +2,19 @@ include "root" {
   path = find_in_parent_folders("root.hcl")
 }
 
-# The worker MAC is assigned by Proxmox. Read it from the proxmox unit so the
-# DHCP reservation and DNS record cannot drift from the VM's actual NIC.
+# The worker/coding VM MACs are assigned by Proxmox. Read them from the
+# proxmox unit so DHCP reservations and DNS records cannot drift from the VMs'
+# actual NICs.
 dependency "proxmox" {
   config_path = "../proxmox"
 
   mock_outputs = {
     k3s_worker_1_mac = "00:00:00:00:00:00"
     gh_runner_1_mac  = "00:00:00:00:00:00"
+    coding_1_mac     = "00:00:00:00:00:00"
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
+  mock_outputs_merge_strategy_with_state  = "shallow"
 }
 
 terraform {
@@ -42,4 +45,5 @@ EOF
 inputs = {
   k3s_worker_1_mac = dependency.proxmox.outputs.k3s_worker_1_mac
   gh_runner_1_mac  = dependency.proxmox.outputs.gh_runner_1_mac
+  coding_1_mac     = dependency.proxmox.outputs.coding_1_mac
 }

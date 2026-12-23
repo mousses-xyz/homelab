@@ -1,0 +1,244 @@
+---
+# Deploys the coding-1 host lifecycle controller, lifecycle wrapper, and GitHub
+# App token auth service on kitty (Proxmox host).
+#
+# The first run may happen while coding-1 is still running so token injection
+# can be verified; in that case the clean snapshot is created on a subsequent
+# run after `coding-vm stop`. The App private key is copied only to kitty's
+# root-only /etc/coding-vm/ directory and never enters the guest or snapshot.
+#
+# Run from ansible/:
+#   /tmp/ansible-venv/bin/ansible-playbook -i hosts playbooks/coding-vm-controller.yml
+- name: Deploy snapshot-resettable coding VM controller and auth service
+  hosts: proxmox_hosts
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Require controller settings
+      ansible.builtin.assert:
+        that:
+          - coding_vm_controller_org | length > 0
+          - coding_vm_controller_node | length > 0
+          - coding_vm_controller_vm_id | string | length > 0
+          - coding_vm_controller_snapshot | length > 0
+          - coding_vm_controller_app_metadata_file | length > 0
+          - coding_vm_controller_private_key_file | length > 0
+          - coding_vm_controller_private_key_path | length > 0
+        quiet: true
+
+    - name: Check local GitHub App metadata and private key exist
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      delegate_to: localhost
+      become: false
+      loop:
+        - "{{ coding_vm_controller_app_metadata_file }}"
+        - "{{ coding_vm_controller_private_key_file }}"
+      register: coding_vm_controller_local_inputs
+
+    - name: Require local GitHub App metadata and private key
+      ansible.builtin.assert:
+        that:
+          - >-
+            coding_vm_controller_local_inputs.results
+            | selectattr('item', 'equalto', coding_vm_controller_app_metadata_file)
+            | map(attribute='stat.exists') | first | bool
+          - >-
+            coding_vm_controller_local_inputs.results
+            | selectattr('item', 'equalto', coding_vm_controller_private_key_file)
+            | map(attribute='stat.exists') | first | bool
+        fail_msg: >-
+          Create ~/.config/coding-vm/app.json and save the GitHub App private key
+          at ~/.config/coding-vm/github-app.pem before deploying the controller.
+
+    - name: Read local GitHub App metadata
+      ansible.builtin.slurp:
+        src: "{{ coding_vm_controller_app_metadata_file }}"
+      delegate_to: localhost
+      become: false
+      register: coding_vm_controller_app_metadata_raw
+
+    - name: Parse GitHub App metadata
+      ansible.builtin.set_fact:
+        coding_vm_controller_app_metadata: >-
+          {{ coding_vm_controller_app_metadata_raw.content | b64decode | from_json }}
+
+    - name: Require GitHub App ID metadata
+      ansible.builtin.assert:
+        that:
+          - coding_vm_controller_app_metadata.app_id | int > 0
+        quiet: true
+
+    - name: Read coding-1 power state
+      ansible.builtin.command:
+        argv:
+          - qm
+          - status
+          - "{{ coding_vm_controller_vm_id }}"
+      register: coding_vm_status_raw
+      changed_when: false
+
+    - name: Read coding-1 snapshots
+      ansible.builtin.command:
+        argv:
+          - pvesh
+          - get
+          - "/nodes/{{ coding_vm_controller_node }}/qemu/{{ coding_vm_controller_vm_id }}/snapshot"
+          - --output-format
+          - json
+      register: coding_vm_snapshots_raw
+      changed_when: false
+
+    - name: Record coding-1 snapshot names
+      ansible.builtin.set_fact:
+        coding_vm_snapshot_names: >-
+          {{ (coding_vm_snapshots_raw.stdout | from_json)
+             | map(attribute='name') | reject('equalto', 'current') | list }}
+
+    - name: Ensure python3-cryptography is installed on kitty
+      ansible.builtin.apt:
+        name: python3-cryptography
+        state: present
+
+    - name: Ensure coding-vm controller directories exist
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - path: /usr/local/lib/coding-vm
+          mode: "0755"
+        - path: /etc/coding-vm
+          mode: "0700"
+
+    - name: Install coding-vm controller script
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../scripts/coding-vm/controller.py"
+        dest: /usr/local/lib/coding-vm/controller.py
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Restart coding-vm-auth
+
+    - name: Verify controller script compiles
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -m
+          - py_compile
+          - /usr/local/lib/coding-vm/controller.py
+      changed_when: false
+
+    - name: Install GitHub App private key on kitty
+      ansible.builtin.copy:
+        content: "{{ lookup('file', coding_vm_controller_private_key_file) }}"
+        dest: "{{ coding_vm_controller_private_key_path }}"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      notify: Restart coding-vm-auth
+
+    - name: Write coding-vm controller configuration
+      ansible.builtin.copy:
+        dest: /etc/coding-vm/config.json
+        owner: root
+        group: root
+        mode: "0600"
+        content: "{{ coding_vm_controller_config | to_nice_json(indent=2) }}"
+      vars:
+        coding_vm_controller_config:
+          org: "{{ coding_vm_controller_org }}"
+          app_id: "{{ coding_vm_controller_app_metadata.app_id | int }}"
+          private_key_path: "{{ coding_vm_controller_private_key_path }}"
+          vm_id: "{{ coding_vm_controller_vm_id | int }}"
+          node: "{{ coding_vm_controller_node }}"
+          snapshot: "{{ coding_vm_controller_snapshot }}"
+          guest_token_path: "{{ coding_vm_controller_guest_token_path }}"
+          guest_inject_command: "{{ coding_vm_controller_guest_inject_command }}"
+          refresh_interval_seconds: "{{ coding_vm_controller_refresh_interval_seconds | float }}"
+          poll_interval_seconds: "{{ coding_vm_controller_poll_interval_seconds | float }}"
+          agent_timeout_seconds: "{{ coding_vm_controller_agent_timeout_seconds | float }}"
+          shutdown_timeout_seconds: "{{ coding_vm_controller_shutdown_timeout_seconds | float }}"
+      notify: Restart coding-vm-auth
+
+    - name: Install coding-vm lifecycle wrapper
+      ansible.builtin.copy:
+        dest: /usr/local/bin/coding-vm
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/bin/bash
+          set -euo pipefail
+          exec /usr/bin/python3 /usr/local/lib/coding-vm/controller.py --config /etc/coding-vm/config.json "$@"
+
+    - name: Install coding-vm auth systemd unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/coding-vm-auth.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Inject and refresh GitHub App tokens for coding-1
+          After=network-online.target pve-cluster.service
+          Wants=network-online.target
+          StartLimitIntervalSec=0
+
+          [Service]
+          Type=simple
+          ExecStart=/usr/bin/python3 -u /usr/local/lib/coding-vm/controller.py --config /etc/coding-vm/config.json auth-daemon
+          Restart=always
+          RestartSec=10
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Restart coding-vm-auth
+
+    - name: Enable and start coding-vm-auth
+      ansible.builtin.systemd:
+        name: coding-vm-auth
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Verify coding-vm wrapper status
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/coding-vm
+          - status
+      register: coding_vm_wrapper_status
+      changed_when: false
+
+    - name: Create the clean snapshot when coding-1 is stopped
+      ansible.builtin.command:
+        argv:
+          - qm
+          - snapshot
+          - "{{ coding_vm_controller_vm_id }}"
+          - "{{ coding_vm_controller_snapshot }}"
+          - --description
+          - "Provisioned clean coding-1 snapshot: OpenCode + OpenRouter + phone remote config, App-bot git identity, guest App credential helper."
+      when:
+        - coding_vm_controller_snapshot not in coding_vm_snapshot_names
+        - "'status: stopped' in coding_vm_status_raw.stdout"
+
+    - name: Report when the clean snapshot is still pending a stopped VM
+      ansible.builtin.debug:
+        msg: >-
+          coding-1 is running; stop it cleanly with `coding-vm stop` and rerun
+          this playbook to create the {{ coding_vm_controller_snapshot }} snapshot.
+      when:
+        - coding_vm_controller_snapshot not in coding_vm_snapshot_names
+        - "'status: stopped' not in coding_vm_status_raw.stdout"
+
+  handlers:
+    - name: Restart coding-vm-auth
+      ansible.builtin.systemd:
+        name: coding-vm-auth
+        state: restarted
+        daemon_reload: true

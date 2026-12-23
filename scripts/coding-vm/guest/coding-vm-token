@@ -1,0 +1,25 @@
+#!/bin/bash
+set -euo pipefail
+
+# Print the GitHub App installation token injected by the host auth service.
+# Waits briefly while the host service injects a fresh token after VM boot,
+# reset, or reboot.
+token_file="${CODING_VM_GITHUB_TOKEN_FILE:-/run/peter/github-token}"
+wait_seconds="${CODING_VM_GITHUB_TOKEN_WAIT:-60}"
+deadline=$(( $(date +%s) + wait_seconds ))
+
+while :; do
+  if [[ -s "$token_file" ]]; then
+    token="$(<"$token_file")"
+    token="${token//[$'\r\n']/}"
+    if [[ -n "$token" ]]; then
+      printf '%s\n' "$token"
+      exit 0
+    fi
+  fi
+  if (( $(date +%s) >= deadline )); then
+    echo "coding-vm-token: GitHub App token is not available at $token_file" >&2
+    exit 1
+  fi
+  sleep 1
+done
