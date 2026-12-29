@@ -108,6 +108,13 @@ prefix with the IPv4 address encoded in the interface identifier, for example
 `fd00:beef:cafe:1:10:9:20:1`. `omv.mousses.xyz` keeps an explicit A/AAAA pair;
 its AAAA uses the same encoded convention (`fd00:beef:cafe:1:10:9:20:14`).
 
+The `minecraft.mousses.xyz` and `*.minecraft.mousses.xyz` local A records point
+at the dedicated Minecraft VM (`10.9.20.11`), not OMV. Its AAAA records use the
+VM NIC's stable MAC-derived SLAAC ULA (`BC:24:11:6D:EC:17` →
+`fd00:beef:cafe:1:be24:11ff:fe6d:ec17`) instead of the IPv4-encoded convention.
+The Cloudflare Tunnel `map.mousses.xyz` origin (`http://minecraft.mousses.xyz:8080`)
+therefore reaches the VM's BlueMap listener.
+
 State is stored in S3 at
 `s3://peter-mousses-homelab-tf-state/unifi/terraform.tfstate`.
 
@@ -133,7 +140,8 @@ State is stored in S3 at
 - The migrated client-level host records are A-only. LAN uses SLAAC, and these
   hosts either have no ULA or use a privacy/EUI-64 address that is not stable.
   The manually-defined names above have explicit AAAA records using the encoded
-  convention, including `omv.mousses.xyz`.
+  convention, including `omv.mousses.xyz`, except the Minecraft VM names which
+  use its MAC-derived SLAAC ULA.
 - The local `bluesky`, `*.bluesky`, `pds`, and `*.pds` A records point at
   Traefik (`10.9.20.14`). The policies are site-wide, so clients on VLANs that
   cannot reach `10.9.20.14` (for example AI or Guest) will time out. Add a

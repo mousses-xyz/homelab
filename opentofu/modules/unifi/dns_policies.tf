@@ -243,12 +243,12 @@ resource "unifi_dns_policy" "dns_omv_mousses_xyz_ipv6" {
   weight             = null
 }
 
-# DNS A record: minecraft.mousses.xyz -> 10.9.20.14.
+# DNS A record: minecraft.mousses.xyz -> 10.9.20.11 (minecraft VM).
 resource "unifi_dns_policy" "dns_minecraft_mousses_xyz" {
   domain             = "minecraft.mousses.xyz"
   enabled            = true
   ip_address         = null
-  ipv4_address       = "10.9.20.14"
+  ipv4_address       = "10.9.20.11"
   ipv6_address       = null
   mail_server_domain = null
   port               = null
@@ -327,12 +327,12 @@ resource "unifi_dns_policy" "dns_wildcard_nas_mousses_xyz" {
   weight             = null
 }
 
-# DNS A record: *.minecraft.mousses.xyz -> 10.9.20.14.
+# DNS A record: *.minecraft.mousses.xyz -> 10.9.20.11 (minecraft VM).
 resource "unifi_dns_policy" "dns_wildcard_minecraft_mousses_xyz" {
   domain             = "*.minecraft.mousses.xyz"
   enabled            = true
   ip_address         = null
-  ipv4_address       = "10.9.20.14"
+  ipv4_address       = "10.9.20.11"
   ipv6_address       = null
   mail_server_domain = null
   port               = null
@@ -451,8 +451,10 @@ resource "unifi_dns_policy" "client_local_dns" {
 
 # AAAA counterparts for the manually-defined A records above.
 #
-# The LAN ULA IID encodes the IPv4 address, for example:
+# Most LAN ULA IIDs encode the IPv4 address, for example:
 #   10.9.20.1 -> fd00:beef:cafe:1:10:9:20:1
+# The Minecraft VM uses its MAC-derived SLAAC ULA/64 address
+# (BC:24:11:6D:EC:17 -> fd00:beef:cafe:1:be24:11ff:fe6d:ec17).
 #
 # Bluesky and *.pds are omitted because the PDS is published over IPv4 only:
 # public DNS is an A-only record for the WAN path, and local DNS points at
@@ -467,11 +469,11 @@ locals {
     "*.local.mousses.xyz"     = "fd00:beef:cafe:1:10:9:20:2"
     "*.redqueen.mousses.xyz"  = "fd00:beef:cafe:1:10:9:20:242"
     "*.omv.mousses.xyz"       = "fd00:beef:cafe:1:10:9:20:14"
-    "minecraft.mousses.xyz"   = "fd00:beef:cafe:1:10:9:20:14"
+    "minecraft.mousses.xyz"   = "fd00:beef:cafe:1:be24:11ff:fe6d:ec17"
     "redqueen.mousses.xyz"    = "fd00:beef:cafe:1:10:9:20:242"
     "local.mousses.xyz"       = "fd00:beef:cafe:1:10:9:20:2"
     "*.nas.mousses.xyz"       = "fd00:beef:cafe:1:10:9:20:2"
-    "*.minecraft.mousses.xyz" = "fd00:beef:cafe:1:10:9:20:14"
+    "*.minecraft.mousses.xyz" = "fd00:beef:cafe:1:be24:11ff:fe6d:ec17"
   }
 }
 
